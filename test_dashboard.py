@@ -12,7 +12,7 @@ from sorter import dry_run, sort_file
 def client(tmp_path, monkeypatch):
     for name in (
         "DOWNLOADS_FOLDER", "DEBOUNCE_SECONDS", "NOTIFICATIONS_ENABLED", "SWEEP_CRON",
-        "WATCHED_FOLDERS", "CATEGORIES", "CLIENTS", "CLIENT_PROJECTS", "CLIENT_PROJECT_REGEX",
+        "WATCHED_FOLDERS", "CATEGORIES", "CATEGORY_REGEX_RULES", "CLIENTS", "CLIENT_PROJECTS", "CLIENT_PROJECT_REGEX",
         "CLIENT_SUBCATEGORIES", "IGNORE_LIST", "REGEX_RULES", "EXTENSION_MAP",
         "CLIENT_KEYWORD_MAP", "CLIENT_EXTENSION_MAP", "CLIENT_PROJECT_MAP", "CLIENT_FOLDER_ORDER",
         "CLIENT_FOLDER_DEPTH", "CLIENT_NESTED_FOLDER_ORDER",
@@ -179,6 +179,95 @@ def test_matching_only_regex_allows_later_standalone_and_extension_fallback(clie
     assert sort_file(source, tmp_path) is None
     assert source.exists()
     assert client.post("/api/settings", json={"regex_rules": {"^report": "   "}}).status_code == 400
+
+
+def test_category_regex_routes_and_survives_reload_export_and_profile(client, tmp_path):
+    pattern = r"(?i)^view_"
+    links = {"Code/Views": [pattern]}
+    settings = {
+        "clients": {},
+        "categories": {"Code/Views": [], "Documents": [".pdf"]},
+        "regex_rules": {pattern: ""},
+        "category_regex_rules": links,
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    config.load_overrides()
+    assert client.get("/api/settings").get_json()["category_regex_rules"] == links
+    export = tmp_path / "export.json"
+    config.export_json_config(export)
+    assert json.loads(export.read_text(encoding="utf-8"))["category_regex_rules"] == links
+    assert dry_run("view_report.pdf")["dest"] == "Code/Views"
+    preview = client.post("/api/test-sort", json={"filename": "view_report.pdf"}).get_json()
+    assert preview["destination"] == "Code/Views"
+    assert "regex" in preview["reason"].lower()
+    source = tmp_path / "view_report.pdf"
+    source.write_text("test")
+    assert sort_file(source, tmp_path) == tmp_path / "Code" / "Views" / source.name
+    assert dry_run("view_report.pdf", {"regex_rules": False})["dest"] == "Documents"
+    assert dry_run("view_report.pdf", {"extension_categories": False})["skipped"]
+    assert dry_run("other.pdf")["dest"] == "Documents"
+
+    assert client.post("/api/profiles/create", json={"name": "Copy"}).status_code == 200
+    assert client.post("/api/settings", json={"category_regex_rules": {}}).status_code == 200
+    assert client.post("/api/profiles/switch", json={"name": "Copy"}).status_code == 200
+    assert client.get("/api/settings").get_json()["category_regex_rules"] == links
+
+
+def test_category_regex_priority_and_client_subcategory_inheritance(client):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "categories": {"Views": [], "Other": [".sql"]},
+        "regex_rules": {"view": "", "^view": "Standalone", "direct": ""},
+        "category_regex_rules": {"Views": ["view"]},
+        "client_subcategories": {
+            "Direct": {"regex_rules": ["direct"]},
+            "Client Views": {"categories": ["Views"]},
+            "SQL": {"categories": ["Other"]},
+        },
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert dry_run("view.sql")["dest"] == "Standalone"
+    assert dry_run("myview.sql")["dest"] == "Views"
+    assert dry_run("CCC_view.sql")["dest"] == "Client/Client Views"
+    assert dry_run("CCC_direct_view.sql")["dest"] == "Client/Direct"
+    assert dry_run("CCC_view.sql", {"regex_rules": False})["dest"] == "Client/SQL"
+    preview = client.post("/api/test-sort", json={"filename": "CCC_view.sql"}).get_json()
+    assert preview["destination"] == "Client\\Client Views"
+    assert "category regex" in str(preview["steps"]).lower()
+
+
+def test_category_regex_uses_regex_rule_order(client):
+    settings = {
+        "clients": {},
+        "categories": {"First": [], "Second": []},
+        "regex_rules": {"z.*": "", ".*": ""},
+        "category_regex_rules": {"First": ["z.*"], "Second": [".*"]},
+    }
+    assert client.post("/api/settings", data=json.dumps(settings), content_type="application/json").status_code == 200
+    config.load_overrides()
+    assert dry_run("zebra.unknown")["dest"] == "First"
+    assert dry_run("other.unknown")["dest"] == "Second"
+    assert client.post("/api/test-sort", json={"filename": "zebra.unknown"}).get_json()["destination"] == "First"
+
+
+def test_category_regex_references_validated_on_save_reset_and_profile(client):
+    settings = {
+        "categories": {"Views": [], "SQL": []},
+        "regex_rules": {"view": ""},
+        "category_regex_rules": {"Views": ["view"]},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert client.post("/api/settings", json={"regex_rules": {}}).status_code == 400
+    assert client.post("/api/settings", json={"categories": {"SQL": []}}).status_code == 400
+    assert client.post("/api/settings", json={"category_regex_rules": {"Views": ["missing"]}}).status_code == 400
+    assert client.post("/api/settings", json={"category_regex_rules": {"Views": ["view"], "SQL": ["view"]}}).status_code == 400
+    assert client.post("/api/settings/reset", json={"key": "regex_rules"}).status_code == 400
+    db.save_profile("Bad category link", {
+        "categories": {"SQL": []}, "regex_rules": {"view": ""},
+        "category_regex_rules": {"Views": ["view"]},
+    })
+    assert client.post("/api/profiles/switch", json={"name": "Bad category link"}).status_code == 400
+    assert client.get("/api/settings").get_json()["category_regex_rules"] == settings["category_regex_rules"]
 
 
 def test_project_regex_ambiguous_and_conflicting_matches_are_skipped(client, tmp_path, caplog):

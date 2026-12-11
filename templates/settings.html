@@ -458,8 +458,8 @@ button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; 
         <span class="pipe-arrow">&#9654;</span>
         <div class="pipe-step fallback">
             <span class="pipe-num">7</span>
-            <span class="pipe-label">Extension</span>
-            <span class="pipe-desc">Category by file type</span>
+            <span class="pipe-label">File Categories</span>
+            <span class="pipe-desc">Linked regex, then file type</span>
         </div>
         <span class="pipe-arrow">&#9654;</span>
         <div class="pipe-step end">
@@ -606,7 +606,7 @@ button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; 
     <div class="section-header">
         <h3><span class="step-badge match">6</span>Regex Rules</h3>
     </div>
-    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Leave the folder empty for a matching-only rule. Link it to a project or sub-category to use it for sorting.</p>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Leave the folder empty for a matching-only rule. Link it to a project, sub-category or file category to use it for sorting.</p>
     <table id="regexTable">
         <thead><tr><th>Pattern</th><th>Standalone folder</th><th>Test</th><th></th></tr></thead>
         <tbody id="regexBody"></tbody>
@@ -652,6 +652,7 @@ button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; 
     <div class="section-header">
         <h3><span class="step-badge fallback">7</span>File Categories</h3>
     </div>
+    <p style="font-size:12px;color:var(--muted)">Categories sort by extension. Link regex rules to also match filenames; standalone regex destinations take priority. Linked client sub-categories inherit these matches.</p>
     <div class="tree" id="catContainer"></div>
     <div class="add-row" style="margin-top:10px">
         <input type="text" id="newCatInput" placeholder="Category name (e.g. Documents/Reports or Misc)" onkeydown="if(event.key==='Enter')addCategory()">
@@ -840,7 +841,7 @@ function makeTag(text, onRemove) {
     t.querySelector('button').addEventListener('click', function() {
         const node = t.closest('.tree-node');
         t.remove();
-        if (node) { const countEl = node.querySelector('.tree-count'); if (countEl) { const n = node.querySelectorAll('.tag-list .tag').length; countEl.textContent = n + ' ext' + (n !== 1 ? 's' : ''); } }
+        if (node) { const countEl = node.querySelector('.tree-count'); if (countEl) { const n = node.querySelectorAll(':scope > .tree-body > .tag-list:not([data-role]) .tag').length; countEl.textContent = n + ' ext' + (n !== 1 ? 's' : ''); } }
         if (onRemove) onRemove();
     });
     return t;
@@ -851,6 +852,19 @@ function makeTag(text, onRemove) {
 function toggleTreeNode(el) {
     const node = el.closest('.tree-node');
     node.classList.toggle('open');
+}
+
+function categoryRegexHtml() {
+    return '<div style="font-size:11px;color:var(--muted);margin-top:8px">Linked Regex Rules</div>'
+        + '<div class="tag-list" data-role="category-regex"></div>'
+        + '<div class="add-row"><select class="category-regex-select" aria-label="Select file category regex rule"></select>'
+        + '<button type="button" class="btn btn-sm btn-primary" onclick="addCategoryRegex(this.previousElementSibling)">Add</button></div>';
+}
+
+function populateCategoryRegex(node, name) {
+    const tags = node.querySelector('[data-role="category-regex"]');
+    ((S.category_regex_rules || {})[name] || []).forEach(pattern => tags.appendChild(makeRegexTag(pattern)));
+    updateSubcatRegexOptions(node.querySelector('.category-regex-select'));
 }
 
 function renderCategories() {
@@ -891,6 +905,7 @@ function renderCategories() {
                 + '</div>'
                 + '<div class="tree-body"><div class="tag-list"></div>'
                 + '<div class="add-row"><input type="text" placeholder=".ext" onkeydown="if(event.key===\'Enter\')addExt(this,\'' + eFull + '\')"><button class="btn btn-sm btn-primary" onclick="addExt(this.previousElementSibling,\'' + eFull + '\')">Add</button></div>'
+                + categoryRegexHtml()
                 + '</div></div>';
         });
         groupHtml += '</div>';
@@ -899,6 +914,7 @@ function renderCategories() {
         groupNode.querySelectorAll('.tree-sub').forEach((sub, i) => {
             const tagList = sub.querySelector('.tag-list');
             children[i].exts.forEach(ext => tagList.appendChild(makeTag(ext)));
+            populateCategoryRegex(sub, children[i].full);
         });
     }
     for (const item of flat) {
@@ -915,10 +931,12 @@ function renderCategories() {
             + '<div class="tree-body">'
             + '<div class="tag-list"></div>'
             + '<div class="add-row"><input type="text" placeholder=".ext" onkeydown="if(event.key===\'Enter\')addExt(this,\'' + eName + '\')"><button class="btn btn-sm btn-primary" onclick="addExt(this.previousElementSibling,\'' + eName + '\')">Add</button></div>'
+            + categoryRegexHtml()
             + '</div>';
         c.appendChild(node);
         const tagList = node.querySelector('.tag-list');
         item.exts.forEach(ext => tagList.appendChild(makeTag(ext)));
+        populateCategoryRegex(node, item.full);
     }
 }
 
@@ -1371,11 +1389,11 @@ function startRegexEdit(row) {
         S.regex_rules = Object.fromEntries(S.regex_rule_priority.map(item =>
             [item, item === pattern ? folder : S.regex_rules[item]]));
         if (pattern !== oldPattern) {
-            document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag').forEach(tag => {
+            document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag, [data-role="category-regex"] .tag').forEach(tag => {
                 if (tag.dataset.pattern === oldPattern) tag.replaceWith(makeRegexTag(pattern));
             });
         }
-        document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(select => {
+        document.querySelectorAll('.subcat-regex-select, .project-regex-select, .category-regex-select').forEach(select => {
             const selected = select.value;
             updateSubcatRegexOptions(select);
             if (selected === oldPattern) select.value = pattern;
@@ -1417,11 +1435,14 @@ function collectState() {
     data.watched_folders = S.watched_folders || [];
 
     data.categories = {};
+    data.category_regex_rules = {};
     document.querySelectorAll('#catContainer .tree-node[data-name]').forEach(node => {
         const name = node.dataset.name;
         const tagList = node.querySelector(':scope > .tree-body > .tag-list') || node.querySelector('.tag-list');
         const exts = Array.from(tagList.querySelectorAll('.tag')).map(t => t.textContent.replace('×', '').trim());
         data.categories[name] = exts;
+        const patterns = Array.from(node.querySelectorAll(':scope > .tree-body > [data-role="category-regex"] .tag')).map(t => t.dataset.pattern);
+        if (patterns.length) data.category_regex_rules[name] = patterns;
     });
 
     data.clients = {};
@@ -1489,20 +1510,51 @@ function addExt(input, catName) {
     tagList.appendChild(makeTag(ext));
     input.value = '';
     const countEl = node.querySelector('.tree-count');
-    if (countEl) { const n = node.querySelectorAll('.tag-list .tag').length; countEl.textContent = n + ' ext' + (n !== 1 ? 's' : ''); }
+    if (countEl) { const n = node.querySelectorAll(':scope > .tree-body > .tag-list:not([data-role]) .tag').length; countEl.textContent = n + ' ext' + (n !== 1 ? 's' : ''); }
+}
+
+function addCategoryRegex(select) {
+    const pattern = select.value;
+    if (!pattern) return;
+    const node = select.closest('.tree-node[data-name]');
+    const existing = Array.from(document.querySelectorAll('#catContainer [data-role="category-regex"] .tag'))
+        .find(tag => tag.dataset.pattern === pattern);
+    if (existing) {
+        showToast(existing.closest('.tree-node[data-name]') === node
+            ? 'This rule is already linked to this category'
+            : 'This rule is already linked to another file category', true);
+        return;
+    }
+    node.querySelector('[data-role="category-regex"]').appendChild(makeRegexTag(pattern));
+    select.value = '';
+}
+
+function syncCategoryState() {
+    const current = collectState();
+    S.categories = current.categories;
+    S.category_regex_rules = current.category_regex_rules;
 }
 
 function addCategory() {
+    if (nameEditInProgress()) return;
     const input = document.getElementById('newCatInput');
     const name = input.value.trim();
     if (!name) return;
+    syncCategoryState();
+    if (Object.hasOwn(S.categories, name)) {
+        showToast('A file category with that name already exists', true);
+        return;
+    }
     S.categories[name] = [];
     renderCategories();
     input.value = '';
 }
 
 function removeCategory(name) {
+    if (nameEditInProgress()) return;
+    syncCategoryState();
     delete S.categories[name];
+    delete S.category_regex_rules[name];
     renderCategories();
 }
 
@@ -1940,7 +1992,7 @@ function addRegex() {
     }
     S.regex_rules[pattern] = folder;
     renderRegex();
-    document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(updateSubcatRegexOptions);
+    document.querySelectorAll('.subcat-regex-select, .project-regex-select, .category-regex-select').forEach(updateSubcatRegexOptions);
     pi.value = '';
     fi.value = '';
     pi.focus();
@@ -1948,15 +2000,15 @@ function addRegex() {
 
 function removeRegex(pattern) {
     if (nameEditInProgress()) return;
-    const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag'))
+    const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag, [data-role="category-regex"] .tag'))
         .some(tag => tag.dataset.pattern === pattern);
     if (linked) {
-        showToast('Remove this rule from projects and sub-categories before deleting it', true);
+        showToast('Remove this rule from projects, sub-categories and file categories before deleting it', true);
         return;
     }
     delete S.regex_rules[pattern];
     renderRegex();
-    document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(updateSubcatRegexOptions);
+    document.querySelectorAll('.subcat-regex-select, .project-regex-select, .category-regex-select').forEach(updateSubcatRegexOptions);
 }
 
 function testRegexInput(input) {
@@ -2202,7 +2254,7 @@ async function testSort() {
         }
         html += '<div class="test-step ' + cls + '">';
         html += '<span class="ts-num">' + s.step + '</span>';
-        html += '<span class="ts-label">' + s.name + '</span>';
+        html += '<span class="ts-label">' + escapeHtml(found ? found.name : s.name) + '</span>';
         if (found && found.detail) html += '<span class="ts-detail">' + escapeHtml(found.detail) + '</span>';
         html += '</div>';
     }

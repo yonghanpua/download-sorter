@@ -48,6 +48,14 @@ def get_regex_category(path: Path) -> str | None:
     return None
 
 
+def match_category_regex(path: Path) -> tuple[str | None, str | None]:
+    for pattern in config.REGEX_RULES:
+        for category, patterns in config.CATEGORY_REGEX_RULES.items():
+            if pattern in patterns and re.search(pattern, path.name):
+                return category, pattern
+    return None, None
+
+
 def get_category(path: Path) -> str | None:
     return config.EXTENSION_MAP.get(path.suffix.lower())
 
@@ -105,6 +113,11 @@ def match_client_subcategory(path: Path, use_regex: bool = True) -> tuple[str | 
             for pattern in rules.get("regex_rules", []):
                 if pattern in config.REGEX_RULES and re.search(pattern, path.name):
                     return subcategory, "regex", pattern
+        for subcategory, rules in config.CLIENT_SUBCATEGORIES.items():
+            for category in rules.get("categories", []):
+                for pattern in config.CATEGORY_REGEX_RULES.get(category, []):
+                    if re.search(pattern, path.name):
+                        return subcategory, "category regex", pattern
     subcategory = config.CLIENT_EXTENSION_MAP.get(path.suffix.lower())
     return subcategory, "extension" if subcategory else None, path.suffix.lower() if subcategory else None
 
@@ -276,6 +289,11 @@ def dry_run(filename: str, rules: dict = None) -> dict | None:
 
     if not rules.get("extension_categories", True):
         return {"skipped": True, "reason": "Extension categories disabled"}
+    if rules.get("regex_rules", True):
+        cat, _ = match_category_regex(path)
+        if cat:
+            return {"category": cat, "rule": "Category Regex",
+                    "dest": cat, "skipped": False}
     cat = get_category(path)
     if cat is None:
         return {"skipped": True, "reason": "Unknown extension"}
@@ -330,12 +348,14 @@ def sort_file(path: Path, base: Path = None, rules: dict = None) -> Path | None:
         else:
             if not rules.get("extension_categories", True):
                 return None
-            cat = get_category(path)
+            cat, _ = match_category_regex(path) if rules.get("regex_rules", True) else (None, None)
+            rule = "Category Regex" if cat else "Extension"
+            if not cat:
+                cat = get_category(path)
             if cat is None:
                 return None
             dest_dir = base / cat
             category = cat
-            rule = "Extension"
 
     dest_dir.mkdir(parents=True, exist_ok=True)
 

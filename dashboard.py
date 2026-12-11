@@ -13,7 +13,7 @@ import config
 import db
 from main import DailyLogHandler
 from sorter import (sweep, undo, undo_selected, find_duplicates,
-                     is_temp_file, is_ignored, get_regex_category, resolve_client_project,
+                     is_temp_file, is_ignored, get_regex_category, match_category_regex, resolve_client_project,
                      get_category, match_client_subcategory, client_subcategory_destination)
 
 LOG_DIR = Path(__file__).parent / "logs"
@@ -334,6 +334,7 @@ def api_get_settings():
         "downloads_folder": str(config.DOWNLOADS_FOLDER),
         "debounce_seconds": config.DEBOUNCE_SECONDS,
         "categories": {k: sorted(v) for k, v in config.CATEGORIES.items()},
+        "category_regex_rules": config.CATEGORY_REGEX_RULES,
         "clients": config.CLIENTS,
         "client_projects": config.CLIENT_PROJECTS,
         "client_project_regex": config.CLIENT_PROJECT_REGEX,
@@ -389,6 +390,11 @@ def api_save_settings():
             data.get("client_projects", config.CLIENT_PROJECTS),
             data.get("regex_rules", config.REGEX_RULES),
         )
+        config.validate_category_regex_references(
+            data.get("category_regex_rules", config.CATEGORY_REGEX_RULES),
+            data.get("categories", config.CATEGORIES),
+            data.get("regex_rules", config.REGEX_RULES),
+        )
         config.validate_client_folder_order(
             data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
             data.get("client_folder_order", config.CLIENT_FOLDER_ORDER),
@@ -401,7 +407,7 @@ def api_save_settings():
         )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
+    setting_keys = ("categories", "category_regex_rules", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -460,7 +466,7 @@ def api_switch_profile():
     current_settings = db.get_all_settings()
     current_settings.pop("active_profile", None)
     db.save_profile(active, current_settings)
-    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
+    setting_keys = ("categories", "category_regex_rules", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -516,7 +522,7 @@ def api_reset_settings():
     key = data.get("key")
     if key is not None and not isinstance(key, str):
         return jsonify({"ok": False, "error": "key must be a string"}), 400
-    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
+    setting_keys = ("categories", "category_regex_rules", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -633,6 +639,15 @@ def api_test_sort():
         result["destination"] = regex_cat
         return jsonify(result)
     steps.append({"step": 5, "name": "Regex Rules", "matched": False})
+
+    category, pattern = match_category_regex(path)
+    if category:
+        steps.append({"step": 6, "name": "File Category Regex", "matched": True,
+                       "detail": f"Regex '{pattern}' → '{category}'"})
+        result["outcome"] = "sort"
+        result["reason"] = f"Category regex match — sorted to {category}"
+        result["destination"] = category
+        return jsonify(result)
 
     cat = get_category(path)
     if cat:

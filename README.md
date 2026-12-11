@@ -42,6 +42,12 @@ Categories support nested subcategories using `/` in the name (e.g. `Documents/P
 
 Files with unrecognized extensions are left in place. Categories without subcategories sort directly into their folder.
 
+File categories provide the extension-based fallback for files that do not match a client or a standalone regex rule. A client sub-category can also link a file category to reuse its extensions.
+
+To match filenames as well, add a regex rule in Settings (leave its folder empty for a matching-only rule), then expand a file category and add the rule under **Linked Regex Rules**. For example, link `(?i)^view_` to `Code/Views` to send `view_report.pdf` there regardless of its extension. Client sub-categories linked to that file category also inherit the regex match. Direct client sub-category keywords and regex links take priority over inherited category regex matches.
+
+For non-client files, standalone regex destinations take priority over category regex links, which take priority over extensions. If different linked patterns match different categories, regex rule order determines the destination; a single pattern cannot be linked to multiple file categories. The regex toggle disables category regex matches; for non-client files, the extension categories toggle also disables them. Matching-only rules without a link do not route files.
+
 ## Setup
 
 Requires Python 3.12+.

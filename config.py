@@ -104,6 +104,7 @@ CLIENTS: dict[str, list[str]] = {
 
 CLIENT_PROJECTS: dict[str, dict[str, list[str]]] = {}
 CLIENT_PROJECT_REGEX: dict[str, dict[str, list[str]]] = {}
+CATEGORY_REGEX_RULES: dict[str, list[str]] = {}
 CLIENT_FOLDER_ORDER: list[str] = []
 CLIENT_FOLDER_DEPTH = 1
 CLIENT_NESTED_FOLDER_ORDER: dict[str, list[str]] = {}
@@ -245,6 +246,7 @@ _DEFAULTS = {
     "sweep_cron": SWEEP_CRON,
     "watched_folders": copy.deepcopy(WATCHED_FOLDERS),
     "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
+    "category_regex_rules": copy.deepcopy(CATEGORY_REGEX_RULES),
     "clients": copy.deepcopy(CLIENTS),
     "client_projects": copy.deepcopy(CLIENT_PROJECTS),
     "client_project_regex": copy.deepcopy(CLIENT_PROJECT_REGEX),
@@ -334,6 +336,7 @@ def export_json_config(path: Path = None) -> Path:
         "sweep_cron": SWEEP_CRON,
         "watched_folders": copy.deepcopy(WATCHED_FOLDERS),
         "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
+        "category_regex_rules": copy.deepcopy(CATEGORY_REGEX_RULES),
         "clients": copy.deepcopy(CLIENTS),
         "client_projects": copy.deepcopy(CLIENT_PROJECTS),
         "client_project_regex": copy.deepcopy(CLIENT_PROJECT_REGEX),
@@ -359,7 +362,7 @@ def export_json_config(path: Path = None) -> Path:
 def _apply_overrides(overrides: dict):
     """Apply a dict of setting overrides to the module globals."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
-    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
+    global CATEGORIES, CATEGORY_REGEX_RULES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
     global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
@@ -375,6 +378,8 @@ def _apply_overrides(overrides: dict):
         SWEEP_CRON = overrides["sweep_cron"]
     if "categories" in overrides:
         CATEGORIES = {k: set(v) for k, v in overrides["categories"].items()}
+    if "category_regex_rules" in overrides:
+        CATEGORY_REGEX_RULES = copy.deepcopy(overrides["category_regex_rules"])
     if "clients" in overrides:
         CLIENTS = overrides["clients"]
     if "client_projects" in overrides:
@@ -441,6 +446,13 @@ def validate_overrides(overrides: dict) -> None:
         for name, extensions in categories.items():
             require_string(name, "category name")
             require_string_list(extensions, f"categories['{name}']")
+    if "category_regex_rules" in overrides:
+        links = overrides["category_regex_rules"]
+        if not isinstance(links, dict):
+            raise ValueError("category_regex_rules must be an object")
+        for name, patterns in links.items():
+            require_string(name, "category name")
+            require_string_list(patterns, f"category_regex_rules['{name}']")
     if "clients" in overrides:
         clients = overrides["clients"]
         if not isinstance(clients, dict):
@@ -561,6 +573,19 @@ def validate_project_regex_references(project_regex: dict, clients: dict, projec
                     raise ValueError(f"client_project_regex['{client}']['{project}'] references missing regex rule '{pattern}'")
 
 
+def validate_category_regex_references(links: dict, categories: dict, regex_rules: dict) -> None:
+    owners: dict[str, str] = {}
+    for category, patterns in links.items():
+        if category not in categories:
+            raise ValueError(f"category_regex_rules references unknown category '{category}'")
+        for pattern in patterns:
+            if pattern not in regex_rules:
+                raise ValueError(f"category_regex_rules['{category}'] references missing regex rule '{pattern}'")
+            if pattern in owners and owners[pattern] != category:
+                raise ValueError(f"Regex rule '{pattern}' is linked to multiple file categories")
+            owners[pattern] = category
+
+
 def client_folder_name(name: str) -> str:
     return re.sub(r"^\d+\.\s+", "", name)
 
@@ -620,6 +645,11 @@ def validate_layered_regex_references(overrides: dict) -> None:
     clients = overrides.get("clients", json_settings.get("clients", _DEFAULTS["clients"]))
     projects = overrides.get("client_projects", json_settings.get("client_projects", _DEFAULTS["client_projects"]))
     validate_project_regex_references(project_regex, clients, projects, regex_rules)
+    categories = overrides.get("categories", json_settings.get("categories", _DEFAULTS["categories"]))
+    category_regex = overrides.get(
+        "category_regex_rules", json_settings.get("category_regex_rules", _DEFAULTS["category_regex_rules"])
+    )
+    validate_category_regex_references(category_regex, categories, regex_rules)
     order = overrides.get(
         "client_folder_order", json_settings.get("client_folder_order", _DEFAULTS["client_folder_order"])
     )
@@ -637,7 +667,7 @@ def validate_layered_regex_references(overrides: dict) -> None:
 def load_overrides():
     """Reset to code defaults, then apply config.json, then DB overrides."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
-    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
+    global CATEGORIES, CATEGORY_REGEX_RULES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
     global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
@@ -646,6 +676,7 @@ def load_overrides():
     NOTIFICATIONS_ENABLED = _DEFAULTS["notifications_enabled"]
     SWEEP_CRON = _DEFAULTS["sweep_cron"]
     CATEGORIES = {k: set(v) for k, v in _DEFAULTS["categories"].items()}
+    CATEGORY_REGEX_RULES = copy.deepcopy(_DEFAULTS["category_regex_rules"])
     CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
     CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
     CLIENT_PROJECT_REGEX = copy.deepcopy(_DEFAULTS["client_project_regex"])
@@ -683,4 +714,5 @@ def load_overrides():
         CLIENT_SUBCATEGORIES, CLIENT_NESTED_FOLDER_ORDER, CLIENT_FOLDER_DEPTH, bool(CLIENT_FOLDER_ORDER)
     )
     validate_project_regex_references(CLIENT_PROJECT_REGEX, CLIENTS, CLIENT_PROJECTS, REGEX_RULES)
+    validate_category_regex_references(CATEGORY_REGEX_RULES, CATEGORIES, REGEX_RULES)
     _rebuild_maps()
