@@ -1,8 +1,13 @@
 import fnmatch
+import hashlib
 import logging
 import os
 import re
 import shutil
+import tempfile
+import threading
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 
 import config
@@ -10,6 +15,7 @@ import db
 import notify
 
 log = logging.getLogger("fileSorter")
+_destination_lock = threading.Lock()
 
 
 def is_locked(path: Path) -> bool:
@@ -83,6 +89,43 @@ def resolve_duplicate(dest: Path, max_attempts: int = 1000) -> Path:
         if not candidate.exists():
             return candidate
     raise OSError(f"Could not find a unique name for {dest.name} after {max_attempts} attempts")
+
+
+def _move_to_unique_destination(src: Path, dest: Path) -> Path:
+    with _destination_lock, _lock_destination_directory(dest.parent):
+        final_dest = resolve_duplicate(dest)
+        shutil.move(str(src), str(final_dest))
+    return final_dest
+
+
+@contextmanager
+def _lock_destination_directory(directory: Path) -> Iterator[None]:
+    # Keep one lock file per destination directory so separate app processes coordinate too.
+    lock_root = Path(tempfile.gettempdir()) / "fileSorter-move-locks"
+    lock_root.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(directory.resolve())))).hexdigest()
+    lock_path = lock_root / f"{key}.lock"
+    with lock_path.open("a+b") as lock_file:
+        lock_file.seek(0, os.SEEK_END)
+        if lock_file.tell() == 0:
+            lock_file.write(b"\0")
+            lock_file.flush()
+        lock_file.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 _DUP_RE = re.compile(r"^(.+?) \((\d+)\)(\.[^.]+)?$")
@@ -242,9 +285,8 @@ def sort_file(path: Path, base: Path = None, rules: dict = None) -> Path | None:
 
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    dest = resolve_duplicate(dest_dir / path.name)
     try:
-        shutil.move(str(path), str(dest))
+        dest = _move_to_unique_destination(path, dest_dir / path.name)
     except (PermissionError, OSError) as e:
         log.warning("Skipped %s: %s", path.name, e)
         return None
@@ -270,9 +312,8 @@ def undo(count: int = 1) -> int:
             continue
 
         src.parent.mkdir(parents=True, exist_ok=True)
-        src_final = resolve_duplicate(src)
         try:
-            shutil.move(str(dest), str(src_final))
+            src_final = _move_to_unique_destination(dest, src)
         except (PermissionError, OSError) as e:
             log.warning("Skipped undo %s: %s", dest.name, e)
             continue
@@ -298,9 +339,8 @@ def undo_selected(move_ids: list[int]) -> int:
             continue
 
         src.parent.mkdir(parents=True, exist_ok=True)
-        src_final = resolve_duplicate(src)
         try:
-            shutil.move(str(dest), str(src_final))
+            src_final = _move_to_unique_destination(dest, src)
         except (PermissionError, OSError) as e:
             log.warning("Skipped undo %s: %s", dest.name, e)
             continue

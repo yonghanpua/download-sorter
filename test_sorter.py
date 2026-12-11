@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 import config
@@ -403,6 +405,24 @@ class TestSortFile:
         records = db.get_pending_undos()
         assert len(records) == 1
         assert records[0]["category"] == "Documents/PDFs"
+
+    def test_concurrent_duplicate_names_are_preserved(self, tmp_path):
+        output = tmp_path / "sorted"
+        sources = []
+        for index in range(8):
+            source_dir = tmp_path / f"source-{index}"
+            source_dir.mkdir()
+            source = source_dir / "report.pdf"
+            source.write_text(str(index))
+            sources.append(source)
+
+        with ThreadPoolExecutor(max_workers=len(sources)) as executor:
+            results = list(executor.map(lambda source: sort_file(source, output), sources))
+
+        destinations = [result for result in results if result]
+        assert len(destinations) == len(sources)
+        assert len(set(destinations)) == len(sources)
+        assert {dest.read_text() for dest in destinations} == {str(index) for index in range(8)}
 
 
 # --- sweep ---

@@ -1,7 +1,6 @@
 """Live web dashboard for fileSorter — Flask app with controls, charts, and settings."""
 
 import logging
-import re
 import subprocess
 import webbrowser
 from datetime import datetime
@@ -162,6 +161,13 @@ def settings_page():
     return render_template("settings.html", css=SHARED_CSS)
 
 
+def _json_object(allow_empty: bool = False) -> dict | None:
+    data = request.get_json(silent=True)
+    if data is None and allow_empty and not request.get_data(cache=True):
+        return {}
+    return data if isinstance(data, dict) else None
+
+
 @app.route("/api/stats")
 def api_stats():
     date_filter = request.args.get("date") or None
@@ -175,8 +181,11 @@ def api_stats():
 def api_history():
     date_filter = request.args.get("date") or None
     category_filter = request.args.get("category") or None
-    page = max(1, int(request.args.get("page", 1)))
-    per_page = min(200, max(1, int(request.args.get("per_page", 50))))
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+        per_page = min(200, max(1, int(request.args.get("per_page", 50))))
+    except ValueError:
+        return jsonify({"ok": False, "error": "page and per_page must be integers"}), 400
     result = db.get_history(date_filter, page, per_page, category_filter)
     for item in result["items"]:
         dest = Path(item["dest"])
@@ -191,7 +200,9 @@ def api_history():
 
 @app.route("/api/sweep", methods=["POST"])
 def api_sweep():
-    data = request.json or {}
+    data = _json_object(allow_empty=True)
+    if data is None:
+        return jsonify({"ok": False, "error": "Request body must be a JSON object"}), 400
     rules = data.get("rules")
     count = sweep(config.DOWNLOADS_FOLDER, rules=rules)
     return jsonify({"ok": True, "count": count})
@@ -200,7 +211,9 @@ def api_sweep():
 @app.route("/api/sweep-dry-run", methods=["POST"])
 def api_sweep_dry_run():
     from sorter import dry_run
-    data = request.json or {}
+    data = _json_object(allow_empty=True)
+    if data is None:
+        return jsonify({"ok": False, "error": "Request body must be a JSON object"}), 400
     rules = data.get("rules")
     results = []
     would_sort = 0
@@ -233,7 +246,12 @@ def api_duplicates():
 
 @app.route("/api/duplicates/delete", methods=["POST"])
 def api_duplicates_delete():
-    paths = (request.json or {}).get("paths", [])
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("paths"), list):
+        return jsonify({"ok": False, "error": "paths must be a list"}), 400
+    paths = data["paths"]
+    if not all(isinstance(path, str) for path in paths):
+        return jsonify({"ok": False, "error": "paths must contain strings"}), 400
     allowed = [Path(wf.get("output") or wf["path"])
                for wf in config.WATCHED_FOLDERS]
     deleted = 0
@@ -269,7 +287,13 @@ def api_undo_all():
 
 @app.route("/api/undo-selected", methods=["POST"])
 def api_undo_selected():
-    ids = request.json.get("ids", [])
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("ids"), list):
+        return jsonify({"ok": False, "error": "ids must be a list"}), 400
+    ids = data["ids"]
+    if not all(isinstance(move_id, int) and not isinstance(move_id, bool) and move_id > 0
+               for move_id in ids):
+        return jsonify({"ok": False, "error": "ids must contain positive integers"}), 400
     undone = undo_selected(ids)
     return jsonify({"ok": True, "undone": undone})
 
@@ -283,9 +307,12 @@ def api_timeline():
 
 @app.route("/api/undo-range", methods=["POST"])
 def api_undo_range():
-    start = request.json.get("start")
-    end = request.json.get("end")
-    if not start or not end:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "Request body must be a JSON object"}), 400
+    start = data.get("start")
+    end = data.get("end")
+    if not isinstance(start, str) or not start or not isinstance(end, str) or not end:
         return jsonify({"ok": False, "error": "start and end required"}), 400
     ids = db.get_moves_in_range(start, end)
     undone = undo_selected(ids)
@@ -326,61 +353,17 @@ def api_get_settings():
 
 
 def _validate_settings(data: dict) -> str | None:
-    if "downloads_folder" in data:
-        if not isinstance(data["downloads_folder"], str) or not data["downloads_folder"].strip():
-            return "downloads_folder must be a non-empty string"
-    if "debounce_seconds" in data:
-        v = data["debounce_seconds"]
-        if not isinstance(v, (int, float)) or v < 1 or v > 60:
-            return "debounce_seconds must be a number between 1 and 60"
-    if "notifications_enabled" in data:
-        if not isinstance(data["notifications_enabled"], bool):
-            return "notifications_enabled must be a boolean"
-    if "sweep_cron" in data:
-        v = data["sweep_cron"]
-        if not isinstance(v, str):
-            return "sweep_cron must be a string"
-        if v.strip():
-            try:
-                croniter(v.strip())
-            except (ValueError, KeyError):
-                return f"sweep_cron is not a valid cron expression: {v}"
-    if "categories" in data:
-        if not isinstance(data["categories"], dict):
-            return "categories must be a dict"
-        for k, v in data["categories"].items():
-            if not isinstance(k, str) or not isinstance(v, list):
-                return f"categories['{k}'] must map a string to a list of extensions"
-    if "clients" in data:
-        if not isinstance(data["clients"], dict):
-            return "clients must be a dict"
-        for k, v in data["clients"].items():
-            if not isinstance(v, list) or not all(isinstance(kw, str) for kw in v):
-                return f"clients['{k}'] must be a list of keyword strings"
-    if "ignore_list" in data:
-        if not isinstance(data["ignore_list"], list) or not all(isinstance(p, str) for p in data["ignore_list"]):
-            return "ignore_list must be a list of strings"
-    if "regex_rules" in data:
-        if not isinstance(data["regex_rules"], dict):
-            return "regex_rules must be a dict"
-        for pattern in data["regex_rules"]:
-            try:
-                re.compile(pattern)
-            except re.error as e:
-                return f"regex_rules: invalid pattern '{pattern}': {e}"
-    if "watched_folders" in data:
-        if not isinstance(data["watched_folders"], list):
-            return "watched_folders must be a list"
-        for i, wf in enumerate(data["watched_folders"]):
-            if not isinstance(wf, dict) or "path" not in wf:
-                return f"watched_folders[{i}] must be a dict with a 'path' key"
+    try:
+        config.validate_overrides(data)
+    except ValueError as e:
+        return str(e)
     return None
 
 
 @app.route("/api/settings", methods=["POST"])
 def api_save_settings():
-    data = request.json
-    if not isinstance(data, dict):
+    data = _json_object()
+    if data is None:
         return jsonify({"ok": False, "error": "Request body must be a JSON object"}), 400
     error = _validate_settings(data)
     if error:
@@ -408,7 +391,10 @@ def api_list_profiles():
 
 @app.route("/api/profiles/create", methods=["POST"])
 def api_create_profile():
-    name = (request.json or {}).get("name", "").strip()
+    data = _json_object()
+    if data is None or not isinstance(data.get("name", ""), str):
+        return jsonify({"ok": False, "error": "Name required"}), 400
+    name = data.get("name", "").strip()
     if not name:
         return jsonify({"ok": False, "error": "Name required"}), 400
     existing = db.list_profiles()
@@ -422,14 +408,23 @@ def api_create_profile():
 
 @app.route("/api/profiles/switch", methods=["POST"])
 def api_switch_profile():
-    name = (request.json or {}).get("name", "").strip()
+    data = _json_object()
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str):
+        return jsonify({"ok": False, "error": "Name required"}), 400
+    name = data["name"].strip()
     if not name:
         return jsonify({"ok": False, "error": "Name required"}), 400
+    target = db.get_profile(name)
+    if target is None:
+        return jsonify({"ok": False, "error": "Profile not found"}), 404
+    try:
+        config.validate_overrides(target)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": f"Profile settings are invalid: {e}"}), 400
     active = db.get_setting("active_profile") or "Default"
     current_settings = db.get_all_settings()
     current_settings.pop("active_profile", None)
     db.save_profile(active, current_settings)
-    target = db.get_profile(name)
     setting_keys = ("categories", "clients", "client_projects",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -447,7 +442,9 @@ def api_switch_profile():
 
 @app.route("/api/profiles/rename", methods=["POST"])
 def api_rename_profile():
-    data = request.json or {}
+    data = _json_object()
+    if data is None or not isinstance(data.get("old", ""), str) or not isinstance(data.get("new", ""), str):
+        return jsonify({"ok": False, "error": "Names required"}), 400
     old = data.get("old", "").strip()
     new = data.get("new", "").strip()
     if not old or not new:
@@ -462,7 +459,10 @@ def api_rename_profile():
 
 @app.route("/api/profiles/delete", methods=["POST"])
 def api_delete_profile():
-    name = (request.json or {}).get("name", "").strip()
+    data = _json_object()
+    if data is None or not isinstance(data.get("name", ""), str):
+        return jsonify({"ok": False, "error": "Name required"}), 400
+    name = data.get("name", "").strip()
     if not name:
         return jsonify({"ok": False, "error": "Name required"}), 400
     active = db.get_setting("active_profile") or "Default"
@@ -474,7 +474,12 @@ def api_delete_profile():
 
 @app.route("/api/settings/reset", methods=["POST"])
 def api_reset_settings():
-    key = request.json.get("key") if request.json else None
+    data = _json_object()
+    if data is None:
+        return jsonify({"ok": False, "error": "Request body must be a JSON object"}), 400
+    key = data.get("key")
+    if key is not None and not isinstance(key, str):
+        return jsonify({"ok": False, "error": "key must be a string"}), 400
     if key:
         db.delete_setting(key)
     else:
@@ -495,7 +500,10 @@ def api_export_config():
 
 @app.route("/api/test-sort", methods=["POST"])
 def api_test_sort():
-    filename = (request.json or {}).get("filename", "").strip()
+    data = _json_object()
+    if data is None or not isinstance(data.get("filename", ""), str):
+        return jsonify({"error": "filename must be a string"}), 400
+    filename = data.get("filename", "").strip()
     if not filename:
         return jsonify({"error": "No filename provided"}), 400
 
@@ -611,7 +619,10 @@ def api_test_sort():
 
 @app.route("/api/cron-preview", methods=["POST"])
 def api_cron_preview():
-    expr = (request.json or {}).get("expression", "").strip()
+    data = _json_object()
+    if data is None or not isinstance(data.get("expression", ""), str):
+        return jsonify({"valid": False, "error": "expression must be a string"}), 400
+    expr = data.get("expression", "").strip()
     if not expr:
         return jsonify({"valid": True, "next": None})
     try:

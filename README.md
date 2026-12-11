@@ -464,7 +464,9 @@ fileSorter/
 ├── templates/       # Jinja2 HTML templates for the dashboard
 │   ├── dashboard.html
 │   └── settings.html
-├── test_sorter.py   # pytest test suite (100 tests)
+├── test_sorter.py   # sorting behavior tests
+├── test_config.py   # configuration validation tests
+├── test_dashboard.py # dashboard API tests
 ├── setup.ps1        # Windows Task Scheduler registration
 └── requirements.txt # Dependencies: watchdog, pytest, flask, winotify, pystray, Pillow
 ```
@@ -473,7 +475,7 @@ fileSorter/
 
 ```bash
 # Run all tests
-.venv\Scripts\python -m pytest test_sorter.py -v
+.venv\Scripts\python -m pytest -v
 
 # Run tests matching a keyword
 .venv\Scripts\python -m pytest test_sorter.py -k "client"

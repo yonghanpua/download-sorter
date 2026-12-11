@@ -1,6 +1,11 @@
 import copy
 import json
+import logging
+import re
+import sqlite3
 from pathlib import Path
+
+from croniter import croniter
 
 CONFIG_JSON = Path(__file__).parent / "config.json"
 
@@ -248,7 +253,6 @@ _DEFAULTS = {
 
 def _load_json_config() -> dict:
     """Load config.json if it exists, return empty dict otherwise."""
-    import logging
     log = logging.getLogger("fileSorter")
     if not CONFIG_JSON.is_file():
         return {}
@@ -262,6 +266,11 @@ def _load_json_config() -> dict:
         return {}
     if not isinstance(data, dict):
         log.warning("config.json must be a JSON object, skipping")
+        return {}
+    try:
+        validate_overrides(data)
+    except ValueError as e:
+        log.warning("config.json has invalid settings, skipping: %s", e)
         return {}
     _auto_fix_paths(data, log)
     return data
@@ -334,6 +343,8 @@ def _apply_overrides(overrides: dict):
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS
 
+    validate_overrides(overrides)
+
     if "downloads_folder" in overrides:
         DOWNLOADS_FOLDER = Path(overrides["downloads_folder"])
     if "debounce_seconds" in overrides:
@@ -365,6 +376,107 @@ def _apply_overrides(overrides: dict):
         WATCHED_FOLDERS = overrides["watched_folders"]
 
 
+def validate_overrides(overrides: dict) -> None:
+    """Raise ValueError if any recognized setting has an invalid shape or value."""
+    if not isinstance(overrides, dict):
+        raise ValueError("settings must be an object")
+
+    def require_string(value, label, allow_empty=False):
+        if not isinstance(value, str) or (not allow_empty and not value.strip()):
+            raise ValueError(f"{label} must be a {'string' if allow_empty else 'non-empty string'}")
+
+    def require_string_list(value, label):
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError(f"{label} must be a list of strings")
+
+    if "downloads_folder" in overrides:
+        require_string(overrides["downloads_folder"], "downloads_folder")
+    if "debounce_seconds" in overrides:
+        value = overrides["debounce_seconds"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= 60:
+            raise ValueError("debounce_seconds must be a number between 1 and 60")
+    if "notifications_enabled" in overrides and not isinstance(overrides["notifications_enabled"], bool):
+        raise ValueError("notifications_enabled must be a boolean")
+    if "sweep_cron" in overrides:
+        value = overrides["sweep_cron"]
+        require_string(value, "sweep_cron", allow_empty=True)
+        if value.strip():
+            try:
+                croniter(value.strip())
+            except (ValueError, KeyError) as e:
+                raise ValueError(f"sweep_cron is not a valid cron expression: {value}") from e
+    if "categories" in overrides:
+        categories = overrides["categories"]
+        if not isinstance(categories, dict):
+            raise ValueError("categories must be an object")
+        for name, extensions in categories.items():
+            require_string(name, "category name")
+            require_string_list(extensions, f"categories['{name}']")
+    if "clients" in overrides:
+        clients = overrides["clients"]
+        if not isinstance(clients, dict):
+            raise ValueError("clients must be an object")
+        for name, keywords in clients.items():
+            require_string(name, "client name")
+            require_string_list(keywords, f"clients['{name}']")
+    if "client_projects" in overrides:
+        projects = overrides["client_projects"]
+        if not isinstance(projects, dict):
+            raise ValueError("client_projects must be an object")
+        for client, client_projects in projects.items():
+            require_string(client, "client name")
+            if not isinstance(client_projects, dict):
+                raise ValueError(f"client_projects['{client}'] must be an object")
+            for name, keywords in client_projects.items():
+                require_string(name, "project name")
+                require_string_list(keywords, f"client_projects['{client}']['{name}']")
+    if "client_subcategories" in overrides:
+        subcategories = overrides["client_subcategories"]
+        if not isinstance(subcategories, dict):
+            raise ValueError("client_subcategories must be an object")
+        for name, rules in subcategories.items():
+            require_string(name, "client sub-category name")
+            if not isinstance(rules, dict):
+                raise ValueError(f"client_subcategories['{name}'] must be an object")
+            for key in ("keywords", "extensions", "categories"):
+                if key in rules:
+                    require_string_list(rules[key], f"client_subcategories['{name}']['{key}']")
+    if "ignore_list" in overrides:
+        require_string_list(overrides["ignore_list"], "ignore_list")
+    if "regex_rules" in overrides:
+        rules = overrides["regex_rules"]
+        if not isinstance(rules, dict):
+            raise ValueError("regex_rules must be an object")
+        for pattern, folder in rules.items():
+            require_string(pattern, "regex pattern", allow_empty=True)
+            require_string(folder, f"regex_rules['{pattern}']")
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                raise ValueError(f"regex_rules has invalid pattern '{pattern}': {e}") from e
+    if "watched_folders" in overrides:
+        folders = overrides["watched_folders"]
+        if not isinstance(folders, list):
+            raise ValueError("watched_folders must be a list")
+        rule_keys = {"ignore_list", "client_match", "regex_rules", "extension_categories"}
+        for i, folder in enumerate(folders):
+            if not isinstance(folder, dict):
+                raise ValueError(f"watched_folders[{i}] must be an object")
+            require_string(folder.get("path"), f"watched_folders[{i}].path")
+            if "output" in folder:
+                require_string(folder["output"], f"watched_folders[{i}].output", allow_empty=True)
+            if "enabled" in folder and not isinstance(folder["enabled"], bool):
+                raise ValueError(f"watched_folders[{i}].enabled must be a boolean")
+            if "rules" in folder:
+                rules = folder["rules"]
+                if not isinstance(rules, dict) or set(rules) - rule_keys:
+                    raise ValueError(f"watched_folders[{i}].rules has invalid keys")
+                if not all(isinstance(value, bool) for value in rules.values()):
+                    raise ValueError(f"watched_folders[{i}].rules values must be booleans")
+    if "active_profile" in overrides:
+        require_string(overrides["active_profile"], "active_profile")
+
+
 def load_overrides():
     """Reset to code defaults, then apply config.json, then DB overrides."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
@@ -394,8 +506,13 @@ def load_overrides():
 
     try:
         import db
-        _apply_overrides(db.get_all_settings())
-    except Exception:
-        pass
+        db_overrides = db.get_all_settings()
+    except (ImportError, OSError, sqlite3.Error, json.JSONDecodeError) as e:
+        logging.getLogger("fileSorter").warning("Could not load database settings: %s", e)
+    else:
+        try:
+            _apply_overrides(db_overrides)
+        except ValueError as e:
+            logging.getLogger("fileSorter").warning("Database settings are invalid, skipping: %s", e)
 
     _rebuild_maps()
