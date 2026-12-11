@@ -248,12 +248,57 @@ _DEFAULTS = {
 
 def _load_json_config() -> dict:
     """Load config.json if it exists, return empty dict otherwise."""
-    if CONFIG_JSON.is_file():
+    import logging
+    log = logging.getLogger("fileSorter")
+    if not CONFIG_JSON.is_file():
+        return {}
+    try:
+        data = json.loads(CONFIG_JSON.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        log.warning("config.json has invalid JSON, skipping: %s", e)
+        return {}
+    except OSError as e:
+        log.warning("Could not read config.json: %s", e)
+        return {}
+    if not isinstance(data, dict):
+        log.warning("config.json must be a JSON object, skipping")
+        return {}
+    _auto_fix_paths(data, log)
+    return data
+
+
+def _auto_fix_paths(data: dict, log):
+    """Replace paths from another PC's home dir with the local home dir."""
+    local_home = str(Path.home())
+    local_downloads = str(Path.home() / "Downloads")
+
+    def fix_path(original: str, label: str) -> str:
+        p = Path(original)
+        if p.is_dir():
+            return original
+        # Try substituting the home directory portion
         try:
-            return json.loads(CONFIG_JSON.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            parts = Path(original).parts
+            # Windows paths: C:\Users\<username>\...
+            if len(parts) >= 4 and parts[1].lower() == "users":
+                relative = str(Path(*parts[3:]))
+                candidate = Path(local_home) / relative
+                if candidate.is_dir():
+                    log.info("config.json: %s auto-fixed: %s -> %s", label, original, candidate)
+                    return str(candidate)
+        except (ValueError, IndexError):
             pass
-    return {}
+        log.warning("config.json: %s does not exist: %s — update via dashboard", label, original)
+        return original
+
+    if "downloads_folder" in data:
+        data["downloads_folder"] = fix_path(data["downloads_folder"], "downloads_folder")
+    if "watched_folders" in data:
+        for i, wf in enumerate(data["watched_folders"]):
+            if isinstance(wf, dict) and "path" in wf:
+                wf["path"] = fix_path(wf["path"], f"watched_folders[{i}].path")
+            if isinstance(wf, dict) and wf.get("output"):
+                wf["output"] = fix_path(wf["output"], f"watched_folders[{i}].output")
 
 
 def export_json_config(path: Path = None) -> Path:
