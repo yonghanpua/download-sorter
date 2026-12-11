@@ -42,6 +42,13 @@
     border: 1px solid var(--border); border-radius: 6px;
     background: var(--bg); color: var(--text); font-size: 13px;
 }
+.regex-edit-input {
+    width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px;
+}
+#regexTable th:last-child { width: 140px; }
+#regexTable td:last-child { padding-right: 0; }
+.regex-actions { display: flex; justify-content: flex-end; gap: 4px; }
 .tree { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .tree-node { border-bottom: 1px solid var(--border); }
 .tree-node:last-child { border-bottom: none; }
@@ -54,6 +61,11 @@
 .folder-order-controls[hidden] { display: none; }
 .folder-drag-handle { cursor: grab; padding: 4px; color: var(--muted); user-select: none; }
 .folder-dragging { opacity: 0.45; }
+.subcat-children { margin-left: 16px; }
+.subcat-node > .tree-body { padding: 6px 8px 8px; }
+.subcat-node > .tree-body > .cat-card { margin: 0 0 8px; }
+.subcat-node > .tree-row .tree-name { min-width: 0; overflow-wrap: anywhere; }
+button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; }
 .tree-chevron {
     width: 16px; font-size: 10px; color: var(--muted); transition: transform 0.2s;
     flex-shrink: 0; text-align: center;
@@ -573,7 +585,10 @@
     </div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
         <label><input type="checkbox" id="numberClientFolders" onchange="refreshFolderNumbering()"> Automatically number client folders</label>
-        <p>Use Edit to rename folders or sub-categories. Drag the folder handles or use the arrow buttons to reorder. Changes affect future destinations only; existing folders and files are not moved or renamed.</p>
+        <label style="display:block;margin-top:8px">Number levels:
+            <input type="number" id="clientFolderDepth" min="1" step="1" style="width:70px" oninput="refreshFolderNumbering()">
+        </label>
+        <p>Level 1 is the top-level client folder; level 2 includes its children. Expand folders to edit rules, and drag handles or use arrows to arrange siblings at numbered levels. Folder order does not change matching priority. Changes affect future destinations only; existing folders and files are not moved or renamed.</p>
     </div>
     <div id="subcatContainer"></div>
     <div class="add-row" style="margin-top:10px">
@@ -588,7 +603,7 @@
         <h3><span class="step-badge match">6</span>Regex Rules</h3>
     </div>
     <table id="regexTable">
-        <thead><tr><th>Pattern</th><th>Folder</th><th>Test</th><th style="width:40px"></th></tr></thead>
+        <thead><tr><th>Pattern</th><th>Folder</th><th>Test</th><th></th></tr></thead>
         <tbody id="regexBody"></tbody>
     </table>
     <div class="add-row" style="margin-bottom:10px">
@@ -770,7 +785,12 @@ function snapshotClean() {
 }
 
 function isDirty() {
-    try { return JSON.stringify(collectState()) !== S_clean; } catch(e) { return false; }
+    try {
+        const row = document.querySelector('#regexBody .regex-edit-input')?.closest('tr');
+        if (row && (row.querySelector('[aria-label="Regex pattern"]').value !== row.dataset.pattern
+            || row.querySelector('[aria-label="Regex destination folder"]').value !== row.dataset.folder)) return true;
+        return JSON.stringify(collectState()) !== S_clean;
+    } catch(e) { return false; }
 }
 
 function updateDirtyState() {
@@ -969,11 +989,10 @@ function subcatCatOptions() {
         + '<button class="btn btn-sm btn-primary" onclick="addSubcatCat(this.previousElementSibling)">Add</button>';
 }
 
-function subcatCardHtml(full, label, rules) {
+function subcatCardHtml(full) {
     const eFull = escapeHtml(full);
-    const eLabel = escapeHtml(label);
     return '<div class="cat-card" data-name="' + eFull + '">'
-        + '<div class="cat-header"><strong>' + eLabel + '</strong><span class="project-actions">'
+        + '<div class="cat-header"><strong>Rules</strong><span class="project-actions">'
         + '<button type="button" class="btn btn-sm btn-outline" onclick="startSubcatRename(this)" aria-label="Edit sub-category">Edit</button>'
         + '<button type="button" class="btn btn-sm btn-danger" onclick="removeSubcat(this.closest(\'.cat-card\').dataset.name)" aria-label="Delete sub-category">&times;</button></span></div>'
         + '<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--muted);font-weight:600">Keywords</label>'
@@ -1019,79 +1038,83 @@ function updateSubcatRegexOptions(select) {
     if (select.selectedIndex < 0) select.selectedIndex = 0;
 }
 
+const expandedSubcatFolders = new Set();
+
 function renderSubcats() {
-    const c = document.getElementById('subcatContainer');
-    c.innerHTML = '';
+    const container = document.getElementById('subcatContainer');
+    container.replaceChildren();
     document.getElementById('numberClientFolders').checked = (S.client_folder_order || []).length > 0;
-    const groups = {};
-    const flat = [];
-    for (const [name, rules] of Object.entries(S.client_subcategories)) {
-        const slash = name.indexOf('/');
-        if (slash > 0) {
-            const parent = name.slice(0, slash);
-            const child = name.slice(slash + 1);
-            if (!groups[parent]) groups[parent] = [];
-            groups[parent].push({full: name, child, rules});
-        } else {
-            flat.push({full: name, rules});
-        }
-    }
-    for (const [parent, children] of Object.entries(groups)) {
-        const groupNode = document.createElement('div');
-        groupNode.className = 'tree-node tree-group';
-        groupNode.dataset.folder = parent;
-        const totalKw = children.reduce((s, ch) => s + (ch.rules.keywords||[]).length, 0);
-        const totalExt = children.reduce((s, ch) => s + (ch.rules.extensions||[]).length, 0);
-        const totalCat = children.reduce((s, ch) => s + (ch.rules.categories||[]).length, 0);
-        let badge = children.length + ' sub, ' + totalKw + ' kw, ' + totalExt + ' ext';
-        if (totalCat > 0) badge += ', ' + totalCat + ' linked';
-        let html = '<div class="tree-row" onclick="toggleTreeNode(this)">'
-            + '<span class="tree-chevron">&#9654;</span>'
-            + '<span class="tree-name" style="font-weight:700">' + escapeHtml(parent) + '</span>'
-            + '<span class="tree-count">' + badge + '</span>'
-            + '</div><div class="tree-body" style="padding-left:0">';
-        children.forEach(ch => { html += subcatCardHtml(ch.full, ch.child, ch.rules); });
-        html += '</div>';
-        groupNode.innerHTML = html;
-        c.appendChild(groupNode);
-        groupNode.querySelectorAll('.cat-card').forEach((card, i) => {
-            populateSubcatTags(card, children[i].rules);
-        });
-        addFolderOrderingControls(groupNode, groupNode.querySelector('.tree-row'), groupNode.querySelector('.tree-name'));
-    }
-    for (const item of flat) {
-        const wrapper = document.createElement('div');
-        wrapper.innerHTML = subcatCardHtml(item.full, item.full, item.rules);
-        const card = wrapper.firstChild;
-        const group = Array.from(c.children).find(node => node.dataset.folder === item.full);
-        if (group) {
-            card.querySelector('[aria-label="Edit sub-category"]').remove();
-            group.querySelector('.tree-body').appendChild(card);
-        } else {
-            card.dataset.folder = item.full;
-            c.appendChild(card);
-            addFolderOrderingControls(card, card.querySelector('.cat-header'), card.querySelector('strong'));
-        }
-        populateSubcatTags(card, item.rules);
-    }
+    document.getElementById('clientFolderDepth').value = S.client_folder_depth === undefined ? 1 : S.client_folder_depth;
+    const nested = S.client_nested_folder_order = reconcileNestedFolderOrder(S.client_subcategories, S.client_nested_folder_order || {});
+    const paths = (S.client_subcategory_priority || []).filter(path => Object.hasOwn(S.client_subcategories, path));
+    Object.keys(S.client_subcategories).forEach(path => { if (!paths.includes(path)) paths.push(path); });
+    const roots = [...new Set(paths.map(path => path.split('/')[0]))];
     const savedOrder = S.client_folder_order || [];
-    const nodes = Array.from(c.children);
-    nodes.sort((a, b) => {
-        const ai = savedOrder.indexOf(a.dataset.folder);
-        const bi = savedOrder.indexOf(b.dataset.folder);
+    roots.sort((a, b) => {
+        const ai = savedOrder.indexOf(a);
+        const bi = savedOrder.indexOf(b);
         return (ai < 0 ? savedOrder.length : ai) - (bi < 0 ? savedOrder.length : bi);
     });
-    nodes.forEach(node => c.appendChild(node));
+
+    function makeNode(path, name, root) {
+        const node = document.createElement('div');
+        node.className = 'tree-node subcat-node' + (root ? ' tree-group' : '');
+        node.dataset.folder = name;
+        node.dataset.path = path;
+        node.classList.toggle('open', expandedSubcatFolders.has(path));
+        const row = document.createElement('div');
+        row.className = 'tree-row';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'tree-chevron';
+        toggle.textContent = '▶';
+        toggle.setAttribute('aria-label', 'Expand ' + path);
+        toggle.setAttribute('aria-expanded', String(node.classList.contains('open')));
+        row.addEventListener('click', () => {
+            const open = node.classList.toggle('open');
+            if (open) expandedSubcatFolders.add(path);
+            else expandedSubcatFolders.delete(path);
+            toggle.setAttribute('aria-expanded', String(open));
+            toggle.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + path);
+        });
+        if (node.classList.contains('open')) toggle.setAttribute('aria-label', 'Collapse ' + path);
+        row.appendChild(toggle);
+        const label = document.createElement('span');
+        label.className = 'tree-name folder-order-label';
+        label.textContent = name;
+        row.appendChild(label);
+        addFolderOrderingControls(node, row, root);
+        node.appendChild(row);
+
+        const body = document.createElement('div');
+        body.className = 'tree-body';
+        if (Object.hasOwn(S.client_subcategories, path)) {
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = subcatCardHtml(path);
+            const card = wrapper.firstElementChild;
+            if (root) card.querySelector('[aria-label="Edit sub-category"]').remove();
+            populateSubcatTags(card, S.client_subcategories[path]);
+            body.appendChild(card);
+        }
+        const children = document.createElement('div');
+        children.className = 'subcat-children';
+        children.dataset.parent = path;
+        (nested[path] || []).forEach(child => children.appendChild(makeNode(path + '/' + child, child, false)));
+        body.appendChild(children);
+        node.appendChild(body);
+        return node;
+    }
+
+    roots.forEach(root => container.appendChild(makeNode(root, root, true)));
     refreshFolderNumbering();
 }
 
 let draggedClientFolder = null;
 
-function addFolderOrderingControls(node, row, label) {
-    label.classList.add('folder-order-label');
+function addFolderOrderingControls(node, row, root) {
     const controls = document.createElement('span');
     controls.className = 'folder-order-controls';
-    if (node.classList.contains('tree-group')) {
+    if (root) {
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'btn btn-sm btn-outline';
@@ -1106,7 +1129,7 @@ function addFolderOrderingControls(node, row, label) {
     const handle = document.createElement('span');
     handle.className = 'folder-drag-handle';
     handle.draggable = true;
-    handle.title = 'Drag to reorder client folders';
+    handle.title = 'Drag to reorder folders';
     handle.textContent = '⋮⋮';
     handle.addEventListener('click', event => event.stopPropagation());
     handle.addEventListener('dragstart', event => {
@@ -1120,19 +1143,19 @@ function addFolderOrderingControls(node, row, label) {
         node.classList.remove('folder-dragging');
         draggedClientFolder = null;
     });
-    node.addEventListener('dragover', event => {
-        if (draggedClientFolder && draggedClientFolder !== node) {
+    row.addEventListener('dragover', event => {
+        if (draggedClientFolder && draggedClientFolder !== node && draggedClientFolder.parentNode === node.parentNode) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
         }
     });
-    node.addEventListener('drop', event => {
-        if (!draggedClientFolder || draggedClientFolder === node) return;
+    row.addEventListener('drop', event => {
+        if (!draggedClientFolder || draggedClientFolder === node || draggedClientFolder.parentNode !== node.parentNode) return;
         event.preventDefault();
         event.stopPropagation();
-        const after = event.clientY > node.getBoundingClientRect().top + node.offsetHeight / 2;
+        const after = event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2;
         node.parentNode.insertBefore(draggedClientFolder, after ? node.nextSibling : node);
-        enableClientFolderNumbering();
+        saveFolderOrder(node, root);
     });
     controls.appendChild(handle);
     for (const [direction, text] of [[-1, '↑'], [1, '↓']]) {
@@ -1147,11 +1170,22 @@ function addFolderOrderingControls(node, row, label) {
             const sibling = direction < 0 ? node.previousElementSibling : node.nextElementSibling;
             if (!sibling) return;
             node.parentNode.insertBefore(node, direction < 0 ? sibling : sibling.nextSibling);
-            enableClientFolderNumbering();
+            saveFolderOrder(node, root);
+            button.focus();
         });
         controls.appendChild(button);
     }
     row.appendChild(controls);
+}
+
+function saveFolderOrder(node, root) {
+    if (root) {
+        enableClientFolderNumbering();
+    } else {
+        const list = node.parentNode;
+        S.client_nested_folder_order[list.dataset.parent] = Array.from(list.children).map(child => child.dataset.folder);
+        refreshFolderNumbering();
+    }
 }
 
 function enableClientFolderNumbering() {
@@ -1162,15 +1196,56 @@ function enableClientFolderNumbering() {
 
 function refreshFolderNumbering() {
     const enabled = document.getElementById('numberClientFolders').checked;
-    Array.from(document.getElementById('subcatContainer').children).forEach((node, index) => {
-        const label = node.querySelector('.folder-order-label');
-        if (!label) return;
-        const original = node.dataset.folder;
-        label.textContent = enabled
-            ? String(index + 1).padStart(2, '0') + '. ' + original.replace(/^\d+\.\s+/, '')
-            : original;
+    const depthInput = document.getElementById('clientFolderDepth');
+    depthInput.disabled = !enabled;
+    const depth = Number(depthInput.value);
+    const nested = S.client_nested_folder_order || {};
+    const rootOrder = Array.from(document.getElementById('subcatContainer').children).map(node => node.dataset.folder);
+    document.querySelectorAll('#subcatContainer .subcat-node').forEach(node => {
+        const parts = node.dataset.path.split('/');
+        const row = node.firstElementChild;
+        row.querySelector('.folder-order-label').textContent =
+            displayClientFolderPath(parts, enabled, depth, rootOrder, nested).at(-1);
+        if (parts.length > 1) {
+            row.querySelector('.folder-order-controls').hidden = !enabled || !Number.isInteger(depth) || parts.length > depth;
+        }
     });
     updateDirtyState();
+}
+
+function reconcileNestedFolderOrder(subcategories, saved) {
+    const children = Object.create(null);
+    const priority = S.client_subcategory_priority || [];
+    const paths = priority.filter(path => Object.hasOwn(subcategories, path));
+    Object.keys(subcategories).forEach(path => { if (!paths.includes(path)) paths.push(path); });
+    paths.forEach(path => {
+        const parts = path.split('/');
+        for (let i = 1; i < parts.length; i++) {
+            const parent = parts.slice(0, i).join('/');
+            if (!parent.trim() || !parts[i].trim()) continue;
+            if (!Object.hasOwn(children, parent)) children[parent] = [];
+            if (!children[parent].includes(parts[i])) children[parent].push(parts[i]);
+        }
+    });
+    const result = Object.create(null);
+    Object.keys(children).forEach(parent => {
+        const previous = Object.hasOwn(saved, parent) ? saved[parent] : [];
+        result[parent] = previous.filter(name => children[parent].includes(name));
+        children[parent].forEach(name => {
+            if (!result[parent].includes(name)) result[parent].push(name);
+        });
+    });
+    return result;
+}
+
+function displayClientFolderPath(parts, enabled, depth, rootOrder, nested) {
+    return parts.map((name, index) => {
+        if (!enabled || index >= depth) return name;
+        const siblings = index === 0 ? rootOrder : (nested[parts.slice(0, index).join('/')] || []);
+        const position = siblings.indexOf(name);
+        if (position < 0) return name;
+        return String(position + 1).padStart(2, '0') + '. ' + name.replace(/^\d+\.\s+/, '');
+    });
 }
 
 function renderIgnoreList() {
@@ -1182,8 +1257,14 @@ function renderIgnoreList() {
 function renderRegex() {
     const tbody = document.getElementById('regexBody');
     tbody.innerHTML = '';
-    for (const [pattern, folder] of Object.entries(S.regex_rules)) {
+    const patterns = (S.regex_rule_priority || []).filter(pattern => Object.hasOwn(S.regex_rules, pattern));
+    Object.keys(S.regex_rules).forEach(pattern => { if (!patterns.includes(pattern)) patterns.push(pattern); });
+    S.regex_rule_priority = patterns;
+    for (const pattern of patterns) {
+        const folder = S.regex_rules[pattern];
         const row = document.createElement('tr');
+        row.dataset.pattern = pattern;
+        row.dataset.folder = folder;
         const patternCell = row.insertCell();
         const code = document.createElement('code');
         code.textContent = pattern;
@@ -1201,13 +1282,84 @@ function renderRegex() {
         result.className = 'regex-test-result';
         test.append(input, result);
         testCell.appendChild(test);
+        const actions = document.createElement('div');
+        actions.className = 'regex-actions';
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'btn btn-sm btn-outline';
+        edit.textContent = 'Edit';
+        edit.setAttribute('aria-label', 'Edit regex rule');
+        edit.addEventListener('click', () => startRegexEdit(row));
+        actions.appendChild(edit);
         const button = document.createElement('button');
+        button.type = 'button';
         button.className = 'btn btn-sm btn-danger';
         button.textContent = '×';
+        button.setAttribute('aria-label', 'Delete regex rule');
         button.addEventListener('click', () => removeRegex(pattern));
-        row.insertCell().appendChild(button);
+        actions.appendChild(button);
+        row.insertCell().appendChild(actions);
         tbody.appendChild(row);
     }
+}
+
+function startRegexEdit(row) {
+    if (nameEditInProgress()) return;
+    const oldPattern = row.dataset.pattern;
+    const patternInput = document.createElement('input');
+    patternInput.className = 'regex-edit-input';
+    patternInput.setAttribute('aria-label', 'Regex pattern');
+    patternInput.value = oldPattern;
+    const folderInput = document.createElement('input');
+    folderInput.className = 'regex-edit-input';
+    folderInput.setAttribute('aria-label', 'Regex destination folder');
+    folderInput.value = row.dataset.folder;
+    row.cells[0].replaceChildren(patternInput);
+    row.cells[1].replaceChildren(folderInput);
+    const actions = row.cells[3].firstElementChild;
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'btn btn-sm btn-primary';
+    save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn-sm btn-outline';
+    cancel.textContent = 'Cancel';
+    actions.replaceChildren(save, cancel);
+    cancel.addEventListener('click', () => renderRegex());
+    save.addEventListener('click', () => {
+        const pattern = patternInput.value.trim();
+        const folder = folderInput.value.trim();
+        if (!pattern || !folder) {
+            showToast('Pattern and folder cannot be empty', true);
+            return;
+        }
+        if (pattern !== oldPattern && Object.hasOwn(S.regex_rules, pattern)) {
+            showToast('A regex rule with that pattern already exists', true);
+            return;
+        }
+        S.regex_rule_priority = S.regex_rule_priority.map(item => item === oldPattern ? pattern : item);
+        S.regex_rules = Object.fromEntries(S.regex_rule_priority.map(item =>
+            [item, item === pattern ? folder : S.regex_rules[item]]));
+        if (pattern !== oldPattern) {
+            document.querySelectorAll('[data-role="subcat-regex"] .tag').forEach(tag => {
+                if (tag.dataset.pattern === oldPattern) tag.replaceWith(makeRegexTag(pattern));
+            });
+        }
+        document.querySelectorAll('.subcat-regex-select').forEach(select => {
+            const selected = select.value;
+            updateSubcatRegexOptions(select);
+            if (selected === oldPattern) select.value = pattern;
+        });
+        renderRegex();
+        updateDirtyState();
+    });
+    [patternInput, folderInput].forEach(input => input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); save.click(); }
+        if (event.key === 'Escape') { event.preventDefault(); cancel.click(); }
+    }));
+    patternInput.focus();
+    patternInput.select();
 }
 
 function renderAll() {
@@ -1278,15 +1430,14 @@ function collectState() {
     data.client_folder_order = document.getElementById('numberClientFolders').checked
         ? Array.from(document.getElementById('subcatContainer').children).map(node => node.dataset.folder)
         : [];
+    data.client_folder_depth = Number(document.getElementById('clientFolderDepth').value);
+    data.client_nested_folder_order = S.client_nested_folder_order || {};
 
     data.ignore_list = Array.from(document.querySelectorAll('#ignoreList .tag')).map(t => t.textContent.replace('×', '').trim());
 
     data.regex_rules = {};
     document.querySelectorAll('#regexBody tr').forEach(tr => {
-        const cells = tr.querySelectorAll('td');
-        if (cells.length >= 2) {
-            data.regex_rules[cells[0].textContent.trim()] = cells[1].textContent.trim();
-        }
+        data.regex_rules[tr.dataset.pattern] = tr.dataset.folder;
     });
 
     return data;
@@ -1381,8 +1532,8 @@ function addProjectKw(input) {
 }
 
 function nameEditInProgress() {
-    if (!document.querySelector('.name-rename-input')) return false;
-    showToast('Save or cancel the name edit first', true);
+    if (!document.querySelector('.name-rename-input, .regex-edit-input')) return false;
+    showToast('Save or cancel the current edit first', true);
     return true;
 }
 
@@ -1513,6 +1664,8 @@ function addSubcat() {
     const current = collectState();
     S.client_subcategories = current.client_subcategories;
     S.client_folder_order = current.client_folder_order;
+    S.client_folder_depth = current.client_folder_depth;
+    S.client_nested_folder_order = current.client_nested_folder_order;
     S.client_subcategories[name] = { keywords: [], extensions: [], categories: [], regex_rules: [] };
     S.client_subcategory_priority = Object.keys(S.client_subcategories);
     renderSubcats();
@@ -1524,6 +1677,8 @@ function removeSubcat(name) {
     const current = collectState();
     S.client_subcategories = current.client_subcategories;
     S.client_folder_order = current.client_folder_order;
+    S.client_folder_depth = current.client_folder_depth;
+    S.client_nested_folder_order = current.client_nested_folder_order;
     delete S.client_subcategories[name];
     S.client_subcategory_priority = Object.keys(S.client_subcategories);
     renderSubcats();
@@ -1563,10 +1718,8 @@ function startSubcatRename(button) {
 }
 
 function rerenderSubcatsAfterRename(folder, wasOpen) {
+    if (wasOpen) expandedSubcatFolders.add(folder);
     renderSubcats();
-    const node = Array.from(document.getElementById('subcatContainer').children)
-        .find(item => item.dataset.folder === folder);
-    if (wasOpen && node) node.classList.add('open');
 }
 
 function renameSubcat(oldName, newName, isFolder) {
@@ -1604,6 +1757,36 @@ function renameSubcat(oldName, newName, isFolder) {
     S.client_subcategories = Object.fromEntries(entries);
     S.client_subcategory_priority = entries.map(([name]) => name);
     S.client_folder_order = order;
+    S.client_folder_depth = current.client_folder_depth;
+    const oldStillExists = entries.some(([name]) => name === oldName || name.startsWith(oldName + '/'));
+    if (isFolder || !oldStillExists) {
+        Array.from(expandedSubcatFolders).forEach(path => {
+            if (path === oldName || path.startsWith(oldName + '/')) {
+                expandedSubcatFolders.delete(path);
+                expandedSubcatFolders.add(newName + path.slice(oldName.length));
+            }
+        });
+    } else if (expandedSubcatFolders.has(oldName)) {
+        expandedSubcatFolders.add(newName);
+    }
+    if (isFolder || !oldStillExists) {
+        const replacePrefix = path => path === oldName || path.startsWith(oldName + '/')
+            ? newName + path.slice(oldName.length) : path;
+        const updated = Object.create(null);
+        Object.entries(current.client_nested_folder_order).forEach(([parent, children]) => {
+            children.forEach(child => {
+                const path = replacePrefix(parent + '/' + child);
+                const slash = path.lastIndexOf('/');
+                const newParent = path.slice(0, slash);
+                const newChild = path.slice(slash + 1);
+                if (!Object.hasOwn(updated, newParent)) updated[newParent] = [];
+                if (!updated[newParent].includes(newChild)) updated[newParent].push(newChild);
+            });
+        });
+        S.client_nested_folder_order = updated;
+    } else {
+        S.client_nested_folder_order = current.client_nested_folder_order;
+    }
     return true;
 }
 
@@ -1616,6 +1799,7 @@ function addIgnore() {
 }
 
 function addRegex() {
+    if (nameEditInProgress()) return;
     const pi = document.getElementById('regexPatternInput');
     const fi = document.getElementById('regexFolderInput');
     const pattern = pi.value.trim();
@@ -1630,6 +1814,7 @@ function addRegex() {
 }
 
 function removeRegex(pattern) {
+    if (nameEditInProgress()) return;
     const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag'))
         .some(tag => tag.dataset.pattern === pattern);
     if (linked) {
@@ -1717,6 +1902,7 @@ async function confirmReset() {
 }
 
 function exportSettings() {
+    if (nameEditInProgress()) return;
     const data = collectState();
     const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
     const url = URL.createObjectURL(blob);

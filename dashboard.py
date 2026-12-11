@@ -340,6 +340,8 @@ def api_get_settings():
             client: list(projects) for client, projects in config.CLIENT_PROJECTS.items()
         },
         "client_folder_order": config.CLIENT_FOLDER_ORDER,
+        "client_folder_depth": config.CLIENT_FOLDER_DEPTH,
+        "client_nested_folder_order": config.CLIENT_NESTED_FOLDER_ORDER,
         "client_subcategory_priority": list(config.CLIENT_SUBCATEGORIES),
         "client_subcategories": {
             k: {
@@ -352,6 +354,7 @@ def api_get_settings():
         },
         "ignore_list": config.IGNORE_LIST,
         "regex_rules": config.REGEX_RULES,
+        "regex_rule_priority": list(config.REGEX_RULES),
         "notifications_enabled": config.NOTIFICATIONS_ENABLED,
         "sweep_cron": config.SWEEP_CRON,
         "watched_folders": config.WATCHED_FOLDERS,
@@ -383,9 +386,16 @@ def api_save_settings():
             data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
             data.get("client_folder_order", config.CLIENT_FOLDER_ORDER),
         )
+        config.validate_nested_client_folder_order(
+            data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
+            data.get("client_nested_folder_order", config.CLIENT_NESTED_FOLDER_ORDER),
+            data.get("client_folder_depth", config.CLIENT_FOLDER_DEPTH),
+            bool(data.get("client_folder_order", config.CLIENT_FOLDER_ORDER)),
+        )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+                    "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
                     "notifications_enabled", "sweep_cron", "watched_folders")
@@ -444,6 +454,7 @@ def api_switch_profile():
     current_settings.pop("active_profile", None)
     db.save_profile(active, current_settings)
     setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+                    "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
                     "notifications_enabled", "sweep_cron", "watched_folders")
@@ -499,6 +510,7 @@ def api_reset_settings():
     if key is not None and not isinstance(key, str):
         return jsonify({"ok": False, "error": "key must be a string"}), 400
     setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+                    "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
                     "notifications_enabled", "sweep_cron", "watched_folders")

@@ -55,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 - Extension → category mapping is the single source of truth in `config.py`. Unrecognized extensions are left in place.
 - SQLite (`fileSorter.db`) is the single source of truth for move history. Log files are kept as a human-readable audit trail but are not parsed at runtime.
 - Undo marks moves as `undone=1` in the database — full history is preserved.
-- Client sub-category top-level folders can be reordered and automatically numbered via `CLIENT_FOLDER_ORDER`; numbering affects future destinations only, not existing folders or matching priority.
+- Client sub-category folders can be reordered and numbered by level via `CLIENT_FOLDER_ORDER`, `CLIENT_FOLDER_DEPTH`, and `CLIENT_NESTED_FOLDER_ORDER`; numbering affects future destinations only, not existing folders or matching priority.
 - Duplicate resolution appends ` (1)`, ` (2)`, etc. — never overwrites.
 - The watcher uses a per-file debounce timer (default 3s) so that Chrome `.crdownload` → final rename events are handled cleanly.
 - `recursive=False` on the observer — only top-level files are watched, not the category subfolders.

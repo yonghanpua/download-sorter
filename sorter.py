@@ -91,9 +91,21 @@ def get_client_subcategory(path: Path, use_regex: bool = True) -> str | None:
 def client_subcategory_destination(subcategory: str) -> str:
     if not config.CLIENT_FOLDER_ORDER:
         return subcategory
-    folder, separator, remainder = subcategory.partition("/")
-    index = config.CLIENT_FOLDER_ORDER.index(folder) + 1
-    return f"{index:02d}. {config.client_folder_name(folder)}{separator}{remainder}"
+    parts = subcategory.split("/")
+    numbered = [f"{config.CLIENT_FOLDER_ORDER.index(parts[0]) + 1:02d}. {config.client_folder_name(parts[0])}"]
+    children = (
+        config.client_folder_children(config.CLIENT_SUBCATEGORIES)
+        if config.CLIENT_FOLDER_DEPTH > 1 and len(parts) > 1 else {}
+    )
+    for index, name in enumerate(parts[1:], start=1):
+        if index < config.CLIENT_FOLDER_DEPTH:
+            parent = "/".join(parts[:index])
+            siblings = children[parent]
+            ordered = config.CLIENT_NESTED_FOLDER_ORDER.get(parent, [])
+            ordered = ordered + [sibling for sibling in siblings if sibling not in ordered]
+            name = f"{ordered.index(name) + 1:02d}. {config.client_folder_name(name)}"
+        numbered.append(name)
+    return "/".join(numbered)
 
 
 def resolve_duplicate(dest: Path, max_attempts: int = 1000) -> Path:

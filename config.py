@@ -104,6 +104,8 @@ CLIENTS: dict[str, list[str]] = {
 
 CLIENT_PROJECTS: dict[str, dict[str, list[str]]] = {}
 CLIENT_FOLDER_ORDER: list[str] = []
+CLIENT_FOLDER_DEPTH = 1
+CLIENT_NESTED_FOLDER_ORDER: dict[str, list[str]] = {}
 
 CLIENT_SUBCATEGORIES: dict[str, dict] = {
     "01. Commercial/Proposals": {
@@ -245,6 +247,8 @@ _DEFAULTS = {
     "clients": copy.deepcopy(CLIENTS),
     "client_projects": copy.deepcopy(CLIENT_PROJECTS),
     "client_folder_order": list(CLIENT_FOLDER_ORDER),
+    "client_folder_depth": CLIENT_FOLDER_DEPTH,
+    "client_nested_folder_order": copy.deepcopy(CLIENT_NESTED_FOLDER_ORDER),
     "client_subcategories": {
         k: {
             "keywords": list(v["keywords"]),
@@ -331,6 +335,8 @@ def export_json_config(path: Path = None) -> Path:
         "clients": copy.deepcopy(CLIENTS),
         "client_projects": copy.deepcopy(CLIENT_PROJECTS),
         "client_folder_order": list(CLIENT_FOLDER_ORDER),
+        "client_folder_depth": CLIENT_FOLDER_DEPTH,
+        "client_nested_folder_order": copy.deepcopy(CLIENT_NESTED_FOLDER_ORDER),
         "client_subcategories": {
             k: {
                 "keywords": list(v["keywords"]),
@@ -352,6 +358,7 @@ def _apply_overrides(overrides: dict):
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
+    global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
     validate_overrides(overrides)
 
@@ -371,6 +378,10 @@ def _apply_overrides(overrides: dict):
         CLIENT_PROJECTS = overrides["client_projects"]
     if "client_folder_order" in overrides:
         CLIENT_FOLDER_ORDER = list(overrides["client_folder_order"])
+    if "client_folder_depth" in overrides:
+        CLIENT_FOLDER_DEPTH = overrides["client_folder_depth"]
+    if "client_nested_folder_order" in overrides:
+        CLIENT_NESTED_FOLDER_ORDER = copy.deepcopy(overrides["client_nested_folder_order"])
     if "client_subcategories" in overrides:
         CLIENT_SUBCATEGORIES = {
             k: {
@@ -448,6 +459,19 @@ def validate_overrides(overrides: dict) -> None:
         require_string_list(order, "client_folder_order")
         if any(not name.strip() for name in order) or len(set(order)) != len(order):
             raise ValueError("client_folder_order must contain unique non-empty folder names")
+    if "client_folder_depth" in overrides:
+        depth = overrides["client_folder_depth"]
+        if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
+            raise ValueError("client_folder_depth must be a positive integer")
+    if "client_nested_folder_order" in overrides:
+        nested = overrides["client_nested_folder_order"]
+        if not isinstance(nested, dict):
+            raise ValueError("client_nested_folder_order must be an object")
+        for parent, children in nested.items():
+            require_string(parent, "client nested folder parent")
+            require_string_list(children, f"client_nested_folder_order['{parent}']")
+            if any(not child.strip() or "/" in child for child in children) or len(set(children)) != len(children):
+                raise ValueError(f"client_nested_folder_order['{parent}'] must contain unique folder names")
     if "client_subcategories" in overrides:
         subcategories = overrides["client_subcategories"]
         if not isinstance(subcategories, dict):
@@ -522,6 +546,34 @@ def validate_client_folder_order(subcategories: dict, order: list[str]) -> None:
         raise ValueError("Client folder names must be distinct after removing numeric prefixes")
 
 
+def client_folder_children(subcategories: dict) -> dict[str, list[str]]:
+    children: dict[str, list[str]] = {}
+    for path in subcategories:
+        parts = path.split("/")
+        for index in range(1, len(parts)):
+            parent = "/".join(parts[:index])
+            siblings = children.setdefault(parent, [])
+            if parts[index] not in siblings:
+                siblings.append(parts[index])
+    return children
+
+
+def validate_nested_client_folder_order(
+    subcategories: dict, nested: dict[str, list[str]], depth: int, enabled: bool
+) -> None:
+    children = client_folder_children(subcategories)
+    for parent, order in nested.items():
+        if parent not in children or any(name not in children[parent] for name in order):
+            raise ValueError(f"client_nested_folder_order['{parent}'] contains unknown folders")
+    if enabled:
+        for parent, siblings in children.items():
+            if len(parent.split("/")) >= depth:
+                continue
+            labels = [client_folder_name(name).casefold() for name in siblings]
+            if any(not name.strip() for name in labels) or len(set(labels)) != len(labels):
+                raise ValueError(f"Folders under '{parent}' must be distinct after removing numeric prefixes")
+
+
 def validate_layered_regex_references(overrides: dict) -> None:
     json_settings = _load_json_config()
     subcategories = overrides.get(
@@ -536,6 +588,14 @@ def validate_layered_regex_references(overrides: dict) -> None:
         "client_folder_order", json_settings.get("client_folder_order", _DEFAULTS["client_folder_order"])
     )
     validate_client_folder_order(subcategories, order)
+    nested = overrides.get(
+        "client_nested_folder_order",
+        json_settings.get("client_nested_folder_order", _DEFAULTS["client_nested_folder_order"]),
+    )
+    depth = overrides.get(
+        "client_folder_depth", json_settings.get("client_folder_depth", _DEFAULTS["client_folder_depth"])
+    )
+    validate_nested_client_folder_order(subcategories, nested, depth, bool(order))
 
 
 def load_overrides():
@@ -543,6 +603,7 @@ def load_overrides():
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
+    global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
     DOWNLOADS_FOLDER = Path(_DEFAULTS["downloads_folder"])
     DEBOUNCE_SECONDS = _DEFAULTS["debounce_seconds"]
@@ -552,6 +613,8 @@ def load_overrides():
     CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
     CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
     CLIENT_FOLDER_ORDER = list(_DEFAULTS["client_folder_order"])
+    CLIENT_FOLDER_DEPTH = _DEFAULTS["client_folder_depth"]
+    CLIENT_NESTED_FOLDER_ORDER = copy.deepcopy(_DEFAULTS["client_nested_folder_order"])
     CLIENT_SUBCATEGORIES = {
         k: {
             "keywords": list(v["keywords"]),
@@ -579,4 +642,7 @@ def load_overrides():
             logging.getLogger("fileSorter").warning("Database settings are invalid, skipping: %s", e)
 
     validate_client_folder_order(CLIENT_SUBCATEGORIES, CLIENT_FOLDER_ORDER)
+    validate_nested_client_folder_order(
+        CLIENT_SUBCATEGORIES, CLIENT_NESTED_FOLDER_ORDER, CLIENT_FOLDER_DEPTH, bool(CLIENT_FOLDER_ORDER)
+    )
     _rebuild_maps()

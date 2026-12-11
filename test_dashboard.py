@@ -15,6 +15,7 @@ def client(tmp_path, monkeypatch):
         "WATCHED_FOLDERS", "CATEGORIES", "CLIENTS", "CLIENT_PROJECTS",
         "CLIENT_SUBCATEGORIES", "IGNORE_LIST", "REGEX_RULES", "EXTENSION_MAP",
         "CLIENT_KEYWORD_MAP", "CLIENT_EXTENSION_MAP", "CLIENT_PROJECT_MAP", "CLIENT_FOLDER_ORDER",
+        "CLIENT_FOLDER_DEPTH", "CLIENT_NESTED_FOLDER_ORDER",
     ):
         monkeypatch.setattr(config, name, getattr(config, name))
     monkeypatch.setattr(config, "CONFIG_JSON", tmp_path / "missing-config.json")
@@ -118,6 +119,27 @@ def test_client_keyword_has_priority_over_linked_regex(client):
     assert response.status_code == 200
     preview = client.post("/api/test-sort", json={"filename": "CCC_invoice.pdf"}).get_json()
     assert preview["destination"] == "Client\\Invoices"
+
+
+def test_regex_priority_and_linked_pattern_survive_edit_and_reload(client):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "regex_rules": {"z.*": "First", ".*": "Fallback"},
+        "client_subcategories": {"Proposals": {"regex_rules": ["z.*"]}},
+    }
+    assert client.post("/api/settings", data=json.dumps(settings), content_type="application/json").status_code == 200
+    assert client.get("/api/settings").get_json()["regex_rule_priority"] == ["z.*", ".*"]
+    edited = {
+        "regex_rules": {"z.+": "Updated", ".*": "Fallback"},
+        "client_subcategories": {"Proposals": {"regex_rules": ["z.+"]}},
+    }
+    assert client.post("/api/settings", data=json.dumps(edited), content_type="application/json").status_code == 200
+    config.load_overrides()
+    result = client.get("/api/settings").get_json()
+    assert result["regex_rule_priority"] == ["z.+", ".*"]
+    assert result["client_subcategories"]["Proposals"]["regex_rules"] == ["z.+"]
+    assert dry_run("zebra.sql")["dest"] == "Updated"
+    assert dry_run("CCC_zebra.sql")["dest"] == "Client/Proposals"
 
 
 def test_settings_api_rejects_missing_linked_regex(client):
@@ -257,3 +279,101 @@ def test_client_folder_order_switches_with_profiles_and_resets(client):
     assert config.CLIENT_FOLDER_ORDER == ["Design", "Commercial"]
     assert client.post("/api/settings/reset", json={"key": "client_folder_order"}).status_code == 200
     assert config.CLIENT_FOLDER_ORDER == []
+
+
+def test_nested_folder_numbering_respects_depth_and_sibling_orders(client, tmp_path):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "client_subcategories": {
+            "Commercial/Proposals/Draft/First": {"keywords": ["draft"]},
+            "Commercial/Proposals/Final/First": {"keywords": ["final"]},
+            "Commercial/Invoices": {"keywords": ["invoice"]},
+            "Design/Drawings": {"keywords": ["drawing"]},
+        },
+        "client_folder_order": ["Design", "Commercial"],
+        "client_folder_depth": 3,
+        "client_nested_folder_order": {
+            "Commercial": ["Proposals", "Invoices"],
+            "Commercial/Proposals": ["Final", "Draft"],
+        },
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    config.load_overrides()
+    filename = "CCC_draft.pdf"
+    expected = "Client/02. Commercial/01. Proposals/02. Draft/First"
+    assert dry_run(filename)["dest"] == expected
+    assert client.post("/api/test-sort", json={"filename": filename}).get_json()["destination"] == expected.replace("/", "\\", 1)
+    source = tmp_path / filename
+    source.write_text("draft")
+    assert sort_file(source, tmp_path) == tmp_path.joinpath(*expected.split("/"), filename)
+    exported = tmp_path / "export.json"
+    config.export_json_config(exported)
+    data = json.loads(exported.read_text(encoding="utf-8"))
+    assert data["client_folder_depth"] == 3
+    assert data["client_nested_folder_order"] == settings["client_nested_folder_order"]
+    assert client.post("/api/settings", json={"client_folder_depth": 2}).status_code == 200
+    assert dry_run(filename)["dest"] == "Client/02. Commercial/01. Proposals/Draft/First"
+    assert client.post("/api/settings", json={"client_folder_order": []}).status_code == 200
+    assert dry_run(filename)["dest"] == "Client/Commercial/Proposals/Draft/First"
+
+
+@pytest.mark.parametrize("depth", [0, -1, True, 1.5, "2", None])
+def test_nested_numbering_rejects_invalid_depth(client, depth):
+    assert client.post("/api/settings", json={"client_folder_depth": depth}).status_code == 400
+
+
+def test_nested_numbering_rejects_collisions_only_at_numbered_levels(client):
+    settings = {
+        "client_subcategories": {"Commercial/01. Proposals": {}, "Commercial/02. Proposals": {}},
+        "client_folder_order": ["Commercial"],
+        "client_folder_depth": 1,
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert client.post("/api/settings", json={"client_folder_depth": 2}).status_code == 400
+    assert config.CLIENT_FOLDER_DEPTH == 1
+
+
+def test_nested_order_rejects_unknown_or_duplicate_children(client):
+    settings = {
+        "client_subcategories": {"Commercial/Proposals": {}, "Commercial/Invoices": {}},
+        "client_folder_order": ["Commercial"],
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    for order in ({"Commercial": ["Missing"]}, {"Commercial": ["Invoices", "Invoices"]}, {"Missing": []}):
+        assert client.post("/api/settings", json={"client_nested_folder_order": order}).status_code == 400
+
+
+def test_nested_reordering_does_not_change_rule_matching_priority(client):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "client_subcategories": {
+            "Commercial/Invoices": {"keywords": ["shared"]},
+            "Commercial/Proposals": {"keywords": ["shared"]},
+        },
+        "client_folder_order": ["Commercial"],
+        "client_folder_depth": 2,
+        "client_nested_folder_order": {"Commercial": ["Invoices", "Proposals"]},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert dry_run("CCC_shared.pdf")["dest"] == "Client/01. Commercial/02. Proposals"
+    assert client.post("/api/settings", json={
+        "client_nested_folder_order": {"Commercial": ["Proposals", "Invoices"]},
+    }).status_code == 200
+    assert dry_run("CCC_shared.pdf")["dest"] == "Client/01. Commercial/01. Proposals"
+
+
+def test_nested_folder_settings_switch_profiles_and_reset(client):
+    settings = {
+        "client_subcategories": {"Commercial/Invoices": {}, "Commercial/Proposals": {}},
+        "client_folder_order": ["Commercial"],
+        "client_folder_depth": 2,
+        "client_nested_folder_order": {"Commercial": ["Proposals", "Invoices"]},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert client.post("/api/profiles/create", json={"name": "Nested"}).status_code == 200
+    assert client.post("/api/settings", json={"client_folder_depth": 1, "client_nested_folder_order": {}}).status_code == 200
+    assert client.post("/api/profiles/switch", json={"name": "Nested"}).status_code == 200
+    assert config.CLIENT_FOLDER_DEPTH == 2
+    assert config.CLIENT_NESTED_FOLDER_ORDER == {"Commercial": ["Proposals", "Invoices"]}
+    assert client.post("/api/settings/reset", json={"key": "client_folder_depth"}).status_code == 200
+    assert config.CLIENT_FOLDER_DEPTH == 1
