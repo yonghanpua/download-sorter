@@ -606,13 +606,14 @@ button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; 
     <div class="section-header">
         <h3><span class="step-badge match">6</span>Regex Rules</h3>
     </div>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Leave the folder empty for a matching-only rule. Link it to a project or sub-category to use it for sorting.</p>
     <table id="regexTable">
-        <thead><tr><th>Pattern</th><th>Folder</th><th>Test</th><th></th></tr></thead>
+        <thead><tr><th>Pattern</th><th>Standalone folder</th><th>Test</th><th></th></tr></thead>
         <tbody id="regexBody"></tbody>
     </table>
     <div class="add-row" style="margin-bottom:10px">
         <input type="text" id="regexPatternInput" placeholder="Pattern (e.g. ^INV-\d+)" onkeydown="if(event.key==='Enter')document.getElementById('regexFolderInput').focus()">
-        <input type="text" id="regexFolderInput" placeholder="Folder (e.g. Invoices)" onkeydown="if(event.key==='Enter')addRegex()">
+        <input type="text" id="regexFolderInput" placeholder="Standalone folder (optional)" onkeydown="if(event.key==='Enter')addRegex()">
         <button class="btn btn-sm btn-primary" onclick="addRegex()">Add</button>
     </div>
     <button class="cheatsheet-toggle" id="csToggle" onclick="document.getElementById('csSheet').classList.toggle('open');this.classList.toggle('open')">
@@ -1297,7 +1298,7 @@ function renderRegex() {
         const code = document.createElement('code');
         code.textContent = pattern;
         patternCell.appendChild(code);
-        row.insertCell().textContent = folder;
+        row.insertCell().textContent = folder || 'Matching only';
         const testCell = row.insertCell();
         const test = document.createElement('div');
         test.className = 'regex-test-cell';
@@ -1358,8 +1359,8 @@ function startRegexEdit(row) {
     save.addEventListener('click', () => {
         const pattern = patternInput.value.trim();
         const folder = folderInput.value.trim();
-        if (!pattern || !folder) {
-            showToast('Pattern and folder cannot be empty', true);
+        if (!pattern) {
+            showToast('Pattern cannot be empty', true);
             return;
         }
         if (pattern !== oldPattern && Object.hasOwn(S.regex_rules, pattern)) {
@@ -1929,7 +1930,14 @@ function addRegex() {
     const fi = document.getElementById('regexFolderInput');
     const pattern = pi.value.trim();
     const folder = fi.value.trim();
-    if (!pattern || !folder) return;
+    if (!pattern) {
+        showToast('Pattern cannot be empty', true);
+        return;
+    }
+    if (Object.hasOwn(S.regex_rules, pattern)) {
+        showToast('A regex rule with that pattern already exists', true);
+        return;
+    }
     S.regex_rules[pattern] = folder;
     renderRegex();
     document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(updateSubcatRegexOptions);

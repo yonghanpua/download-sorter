@@ -43,7 +43,7 @@ def get_regex_category(path: Path) -> str | None:
         return None
     name = path.name
     for pattern, folder in config.REGEX_RULES.items():
-        if re.search(pattern, name):
+        if folder and re.search(pattern, name):
             return folder
     return None
 

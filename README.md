@@ -280,7 +280,7 @@ To rename a project, use **Settings → Client Projects → Edit**, confirm the 
 
 To identify a project without client or project keywords in the filename, create a rule in **Settings → Regex Rules**, then expand the client under **Client Projects**, select the rule under **Linked project regex rules**, click **Add**, and save settings. For example, `(?i)^CreateInterimViews\.sql$` can identify a project if that filename is unique to it. A separate client sub-category keyword, linked regex, or extension rule selects the folder within the project.
 
-Project regex matches are checked before keyword fallback. If patterns match multiple projects, or a match conflicts with a client or project keyword, the file is left in place and the conflict is logged and shown in the Rule Tester. Multiple matching patterns for the same project are allowed. The watched folder's Client Match and Regex Rules toggles must both be enabled for project regex matching. Existing regex rules still route non-client files to their configured standalone destinations when no client or project matches; linking a rule does not disable that behavior. Removing or editing a linked regex requires preserving its project links, and project regex settings are included in profiles and exports.
+Project regex matches are checked before keyword fallback. If patterns match multiple projects, or a match conflicts with a client or project keyword, the file is left in place and the conflict is logged and shown in the Rule Tester. Multiple matching patterns for the same project are allowed. The watched folder's Client Match and Regex Rules toggles must both be enabled for project regex matching. Regex rules with standalone folders still route non-client files to those folders when no client or project matches; linking a rule does not disable that behavior. Leave the standalone folder empty to use a rule only through links. Removing or editing a linked regex requires preserving its project links, and project regex settings are included in profiles and exports.
 
 #### Client Sub-categories
 
@@ -292,7 +292,7 @@ Use **Add** beside a client folder or sub-category to create a sub-folder direct
 
 To number folders within each client or project, open **Settings → Client Sub-categories**, enable **Automatically number client folders**, and choose **Number levels**. Level 1 numbers only top-level folders; level 2 also numbers their children, and larger values include deeper levels. Expand the folder tree to edit rules, and drag handles or use the arrow buttons to arrange siblings at numbered levels. Folder order does not change rule-matching priority. Numbers start at `01.` separately within each parent. Existing leading numeric prefixes are replaced, not duplicated; disabling the checkbox keeps configured names unchanged. These settings affect future sorting only: existing folders and files are not moved or renamed, so changing the order may create additional folders alongside them. Undo history remains unchanged.
 
-To link an existing regex rule, add the rule in **Settings → Regex Rules**, then open the desired **Client Sub-category**, select it under **Linked Regex Rules**, click **Add**, and save. For client matches, the linked sub-category determines the destination, not the regex rule's folder. For non-client files, the rule still routes to its configured folder. Links apply to all clients, like other client sub-category rules. Remove the link before deleting the regex rule.
+To link an existing regex rule, add the rule in **Settings → Regex Rules**, then open the desired **Client Sub-category**, select it under **Linked Regex Rules**, click **Add**, and save. For client matches, the linked sub-category determines the destination, not the regex rule's folder. For non-client files, the rule routes to its configured standalone folder if it has one. Links apply to all clients, like other client sub-category rules. Remove the link before deleting the regex rule.
 
 Use **Edit** beside a regex rule to change its pattern or destination; linked projects, client sub-categories and rule order are retained. Save the edit, then save settings to apply it.
 
@@ -427,10 +427,11 @@ Route files by name pattern (checked after client match, before extension fallba
 REGEX_RULES = {
     r"^INV-\d{4}-\d+": "Invoices",      # INV-2024-001.pdf -> Invoices/
     r"(?i)screenshot": "Screenshots",     # Screenshot_2024.png -> Screenshots/
+    r"(?i)metal\s*box": "",              # matching only; link to a project or sub-category
 }
 ```
 
-Leave the dict empty to disable.
+Leave a rule's standalone folder empty to use it only through project or sub-category links. Matching-only rules do not block later standalone rules or extension fallback. Leave the dict empty to disable all regex rules.
 
 ### Custom Categories
 

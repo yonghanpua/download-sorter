@@ -141,6 +141,46 @@ def test_project_regex_routes_without_client_keyword_and_persists(client, tmp_pa
     assert client.get("/api/settings").get_json()["client_project_regex"] == links
 
 
+def test_matching_only_regex_routes_through_links_and_survives_reload(client, tmp_path):
+    pattern = r"(?i)^metalbox.*\.sql$"
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "client_projects": {"Client": {"Project": []}},
+        "client_project_regex": {"Client": {"Project": [pattern]}},
+        "client_subcategories": {"Development/SQL": {"regex_rules": [pattern]}},
+        "regex_rules": {pattern: ""},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    config.load_overrides()
+    assert client.get("/api/settings").get_json()["regex_rules"] == {pattern: ""}
+    exported = tmp_path / "export.json"
+    config.export_json_config(exported)
+    assert json.loads(exported.read_text(encoding="utf-8"))["regex_rules"] == {pattern: ""}
+    preview = client.post("/api/test-sort", json={"filename": "Metalbox.sql"}).get_json()
+    assert preview["destination"] == "Client\\Project\\Development/SQL"
+    source = tmp_path / "Metalbox.sql"
+    source.write_text("test")
+    assert sort_file(source, tmp_path) == tmp_path / "Client" / "Project" / "Development" / "SQL" / source.name
+
+
+def test_matching_only_regex_allows_later_standalone_and_extension_fallback(client, tmp_path):
+    assert client.post("/api/settings", json={
+        "clients": {},
+        "regex_rules": {"^report": "", "report.*": "Reports"},
+        "categories": {"Documents": [".pdf"]},
+    }).status_code == 200
+    assert dry_run("report.pdf")["dest"] == "Reports"
+    assert client.post("/api/test-sort", json={"filename": "report.pdf"}).get_json()["destination"] == "Reports"
+    assert client.post("/api/settings", json={"regex_rules": {"^report": ""}}).status_code == 200
+    assert dry_run("report.pdf")["dest"] == "Documents"
+    assert dry_run("report.unknown")["skipped"]
+    source = tmp_path / "report.unknown"
+    source.write_text("test")
+    assert sort_file(source, tmp_path) is None
+    assert source.exists()
+    assert client.post("/api/settings", json={"regex_rules": {"^report": "   "}}).status_code == 400
+
+
 def test_project_regex_ambiguous_and_conflicting_matches_are_skipped(client, tmp_path, caplog):
     pattern = r"(?i)^shared.*\.sql$"
     settings = {

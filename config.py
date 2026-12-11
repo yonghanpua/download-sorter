@@ -512,7 +512,9 @@ def validate_overrides(overrides: dict) -> None:
             raise ValueError("regex_rules must be an object")
         for pattern, folder in rules.items():
             require_string(pattern, "regex pattern", allow_empty=True)
-            require_string(folder, f"regex_rules['{pattern}']")
+            require_string(folder, f"regex_rules['{pattern}']", allow_empty=True)
+            if folder and not folder.strip():
+                raise ValueError(f"regex_rules['{pattern}'] folder must be empty or non-blank")
             try:
                 re.compile(pattern)
             except re.error as e:
