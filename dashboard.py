@@ -191,8 +191,28 @@ def api_history():
 
 @app.route("/api/sweep", methods=["POST"])
 def api_sweep():
-    count = sweep(config.DOWNLOADS_FOLDER)
+    data = request.json or {}
+    rules = data.get("rules")
+    count = sweep(config.DOWNLOADS_FOLDER, rules=rules)
     return jsonify({"ok": True, "count": count})
+
+
+@app.route("/api/sweep-dry-run", methods=["POST"])
+def api_sweep_dry_run():
+    from sorter import dry_run
+    data = request.json or {}
+    rules = data.get("rules")
+    results = []
+    would_sort = 0
+    for item in config.DOWNLOADS_FOLDER.iterdir():
+        if item.is_file():
+            r = dry_run(item.name, rules)
+            if r and not r.get("skipped"):
+                results.append({"file": item.name, "dest": r["dest"], "rule": r["rule"], "skipped": False})
+                would_sort += 1
+            elif r and r.get("skipped"):
+                results.append({"file": item.name, "reason": r["reason"], "skipped": True})
+    return jsonify({"results": results, "would_sort": would_sort})
 
 
 @app.route("/api/duplicates")

@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>fileSorter Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7"></script>
+<style>
+{{ css }}
+.stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px; margin-bottom: 20px;
+}
+.stat-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; text-align: center;
+}
+.stat-value { font-size: 28px; font-weight: 700; }
+.stat-value.primary { color: var(--primary); }
+.stat-value.success { color: var(--success); }
+.stat-value.warning { color: var(--warning); }
+.stat-value.info { color: var(--info); }
+.stat-label { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.charts {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 12px; margin-bottom: 20px;
+}
+@media (max-width: 768px) { .charts { grid-template-columns: 1fr; } }
+.full-width { grid-column: 1 / -1; }
+.date-picker {
+    padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--card); color: var(--text); font-size: 13px; cursor: pointer;
+}
+.status-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    margin-right: 6px; vertical-align: middle;
+}
+.status-dot.on { background: var(--success); }
+.status-dot.off { background: var(--muted); }
+input[type="checkbox"] { cursor: pointer; accent-color: var(--primary); }
+.row-gone { opacity: 0.45; }
+.undo-bar {
+    display: none; align-items: center; gap: 10px; padding: 8px 0;
+    font-size: 13px;
+}
+.undo-bar.visible { display: flex; }
+.selected-count { font-weight: 600; color: var(--primary); }
+.timeline-controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    margin-top: 10px; font-size: 13px;
+}
+.timeline-controls input[type="datetime-local"] {
+    padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--card); color: var(--text); font-size: 12px;
+}
+.timeline-controls .range-count {
+    font-weight: 600; color: var(--primary); min-width: 80px;
+}
+.timeline-hint {
+    font-size: 11px; color: var(--muted); margin-top: 4px;
+}
+.pagination {
+    display: flex; justify-content: center; align-items: center;
+    gap: 4px; padding: 12px 0 4px; font-size: 13px;
+}
+.pagination button {
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--card); color: var(--text); cursor: pointer; font-size: 12px;
+}
+.pagination button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.pagination button:disabled { opacity: 0.4; cursor: not-allowed; }
+.pagination button.active { background: var(--primary); color: white; border-color: var(--primary); }
+.pagination .page-info { color: var(--muted); font-size: 12px; margin: 0 8px; }
+.per-page-select {
+    padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--card); color: var(--text); font-size: 12px; cursor: pointer;
+    margin-left: 8px;
+}
+.drop-zone {
+    border: 2px dashed var(--border); border-radius: 12px; padding: 24px;
+    text-align: center; color: var(--muted); cursor: pointer;
+    transition: border-color 0.2s, background 0.2s; margin-bottom: 20px;
+}
+.drop-zone.drag-over { border-color: var(--primary); background: rgba(37,99,235,0.08); }
+.drop-zone h3 { margin: 0 0 4px; color: var(--text); font-size: 14px; }
+.drop-zone p { margin: 0; font-size: 12px; }
+.drop-results { margin-top: 16px; text-align: left; }
+.drop-results table { margin: 0 auto; }
+.drop-result-row td { padding: 4px 12px; font-size: 12px; }
+.drop-result-rule {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 11px; font-weight: 600;
+}
+.rule-client { background: #1e3a5f; color: #93c5fd; }
+.rule-regex { background: #3b1f5e; color: #c4b5fd; }
+.rule-extension { background: #1a3a2a; color: #86efac; }
+.rule-skipped { background: #3f1f1f; color: #fca5a5; }
+.dup-section { margin-bottom: 20px; }
+.dup-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.dup-header h3 { margin: 0; }
+.dup-actions { display: flex; gap: 8px; align-items: center; }
+.dup-count { font-size: 12px; color: var(--muted); }
+.dup-group {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 10px;
+}
+.dup-group-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.dup-group-header .dup-folder {
+    font-size: 11px; padding: 2px 8px; border-radius: 10px;
+    background: #1e293b; color: #93c5fd; font-weight: 600;
+}
+.dup-group-header .dup-original { font-size: 13px; font-weight: 600; flex: 1; word-break: break-all; }
+.dup-file-row {
+    display: flex; align-items: center; gap: 10px; padding: 4px 0;
+    font-size: 12px; border-top: 1px solid var(--border);
+}
+.dup-file-row:first-child { border-top: none; }
+.dup-file-row .dup-name { flex: 1; word-break: break-all; }
+.dup-file-row .dup-size { color: var(--muted); white-space: nowrap; min-width: 70px; text-align: right; }
+.dup-file-row .dup-date { color: var(--muted); white-space: nowrap; min-width: 120px; }
+.dup-file-row.is-original { color: var(--success); }
+.dup-file-row.is-copy { color: var(--warning); }
+.dup-empty { text-align: center; color: var(--muted); padding: 24px; font-size: 13px; }
+.dup-delete-bar {
+    display: none; align-items: center; gap: 10px; padding: 8px 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    margin-bottom: 10px; font-size: 12px;
+}
+.dup-delete-bar.visible { display: flex; }
+.sweep-wrapper { position: relative; display: inline-flex; }
+.sweep-wrapper > .btn:first-child { border-radius: 8px 0 0 8px; }
+.sweep-panel {
+    display: none; position: absolute; top: 100%; right: 0; z-index: 100;
+    margin-top: 6px; min-width: 220px; padding: 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+.sweep-panel.open { display: block; }
+.sweep-panel-title { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.3px; }
+.sweep-rule { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 0; cursor: pointer; }
+.sweep-rule input { accent-color: var(--success); cursor: pointer; }
+.sweep-dry-results {
+    margin-top: 10px; max-height: 200px; overflow-y: auto;
+    font-size: 11px; border-top: 1px solid var(--border); padding-top: 8px;
+}
+.sweep-dry-row { padding: 2px 0; display: flex; justify-content: space-between; gap: 8px; }
+.sweep-dry-row .sdr-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.sweep-dry-row .sdr-dest { color: var(--success); white-space: nowrap; }
+.sweep-dry-row .sdr-skip { color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<div class="header">
+    <div class="header-left">
+        <h1>fileSorter Dashboard</h1>
+        <span class="subtitle" id="statusText">Loading...</span>
+    </div>
+    <div class="controls">
+        <button class="btn btn-primary" id="btnWatcher" onclick="toggleWatcher()">Start Watcher</button>
+        <div class="sweep-wrapper">
+            <button class="btn btn-success" onclick="doSweep()">Sweep Now</button><button class="btn btn-success sweep-toggle" onclick="toggleSweepPanel()" title="Sweep options" style="padding:8px 6px;border-left:1px solid rgba(255,255,255,0.2);border-radius:0 8px 8px 0">&#9660;</button>
+            <div class="sweep-panel" id="sweepPanel">
+                <div class="sweep-panel-title">Sweep with specific rules</div>
+                <label class="sweep-rule"><input type="checkbox" id="swIgnore" checked> Ignore List</label>
+                <label class="sweep-rule"><input type="checkbox" id="swClient" checked> Client Match</label>
+                <label class="sweep-rule"><input type="checkbox" id="swRegex" checked> Regex Rules</label>
+                <label class="sweep-rule"><input type="checkbox" id="swExtension" checked> Extension Categories</label>
+                <div style="display:flex;gap:6px;margin-top:8px">
+                    <button class="btn btn-success btn-sm" onclick="doFilteredSweep()" style="flex:1">Sweep</button>
+                    <button class="btn btn-sm btn-outline" onclick="doFilteredDryRun()" style="flex:1">Dry Run</button>
+                </div>
+            </div>
+        </div>
+        <a href="/settings" class="btn" title="Settings" style="font-size:16px;padding:6px 10px;background:var(--card);color:var(--text)">&#9881;</a>
+    </div>
+</div>
+
+<div class="stats">
+    <div class="stat-card"><div class="stat-value primary" id="sMoved">-</div><div class="stat-label">Files Sorted</div></div>
+    <div class="stat-card"><div class="stat-value warning" id="sUndone">-</div><div class="stat-label">Files Undone</div></div>
+    <div class="stat-card"><div class="stat-value success" id="sSweeps">-</div><div class="stat-label">Sweeps Run</div></div>
+    <div class="stat-card"><div class="stat-value info" id="sDays">-</div><div class="stat-label">Days Active</div></div>
+</div>
+
+<div class="drop-zone" id="dropZone">
+    <h3>Drop files here to test sorting rules</h3>
+    <p>Drag files from your desktop to preview which rule matches &mdash; nothing will be moved</p>
+    <div class="drop-results" id="dropResults"></div>
+</div>
+
+<div class="chart-card dup-section">
+    <div class="dup-header">
+        <h3>Duplicates</h3>
+        <div class="dup-actions">
+            <select id="dupFolder" style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:#000;color:var(--text);font-size:12px;max-width:250px" onchange="toggleDupCustom()">
+            </select>
+            <input type="text" id="dupCustomFolder" placeholder="Paste folder path..." style="display:none;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:#000;color:var(--text);font-size:12px;width:250px">
+            <span class="dup-count" id="dupCount"></span>
+            <button class="btn btn-sm" style="background:var(--card);color:var(--text)" onclick="scanDuplicates()">Scan</button>
+        </div>
+    </div>
+    <div class="dup-delete-bar" id="dupDeleteBar">
+        <input type="checkbox" id="dupSelectAll" onchange="toggleDupSelectAll()">
+        <span><span id="dupSelectedCount">0</span> selected</span>
+        <button class="btn btn-danger btn-sm" onclick="deleteSelectedDups()">Delete Selected</button>
+    </div>
+    <div id="dupContainer"><p class="dup-empty">Click <strong>Scan</strong> to find duplicate files in sorted folders</p></div>
+</div>
+
+<div class="charts">
+    <div class="chart-card">
+        <div class="section-header">
+            <h3>Files by Category</h3>
+            <div style="display:flex;gap:8px;align-items:center">
+                <select id="categoryFilter" class="date-picker" onchange="onCategoryChange()">
+                    <option value="">All categories</option>
+                </select>
+                <select id="dateFilter" class="date-picker" onchange="onDateChange()">
+                    <option value="">All dates</option>
+                </select>
+            </div>
+        </div>
+        <canvas id="catChart"></canvas>
+    </div>
+    <div class="chart-card"><h3>Activity by Hour</h3><canvas id="hourChart"></canvas></div>
+    <div class="chart-card full-width"><h3>Files Sorted per Day</h3><canvas id="dailyChart" height="80"></canvas></div>
+</div>
+
+<div class="chart-card">
+    <h3>Undo Timeline</h3>
+    <canvas id="timelineChart" height="100"></canvas>
+    <div class="timeline-controls">
+        <label>From <input type="datetime-local" id="tlFrom" onchange="updateTimelineCount()"></label>
+        <label>To <input type="datetime-local" id="tlTo" onchange="updateTimelineCount()"></label>
+        <span class="range-count" id="tlCount"></span>
+        <button class="btn btn-warning btn-sm" id="tlUndoBtn" onclick="undoRange()" disabled>Undo Range</button>
+    </div>
+    <p class="timeline-hint">Click and drag on the chart to select a time range, or use the date inputs above.</p>
+</div>
+
+<div class="chart-card">
+    <div class="section-header">
+        <h3>Move History</h3>
+        <input type="text" id="historySearch" placeholder="Search files..." oninput="filterHistory()"
+            style="padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text);font-size:13px;width:220px">
+    </div>
+    <div class="undo-bar" id="undoBar">
+        <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
+        <span><span class="selected-count" id="selectedCount">0</span> selected</span>
+        <button class="btn btn-warning btn-sm" onclick="undoSelected()">Undo Selected</button>
+    </div>
+    <div class="history-table-wrap">
+    <table>
+        <thead><tr><th style="width:30px"></th><th style="width:140px">Time</th><th>File</th><th>Moved To</th><th style="width:100px">Rule</th><th style="width:60px">Status</th></tr></thead>
+        <tbody id="historyBody"></tbody>
+    </table>
+    </div>
+    <div class="pagination" id="pagination"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+<p class="footer">fileSorter &middot; Auto-refreshes every 10s</p>
+
+<script>
+const COLORS = ['#2563eb','#16a34a','#ea580c','#8b5cf6','#ec4899','#0891b2','#d97706','#dc2626','#059669','#6366f1'];
+const categoryColorMap = {};
+function getCategoryColors(labels) {
+    labels.forEach(l => { if (!(l in categoryColorMap)) categoryColorMap[l] = COLORS[Object.keys(categoryColorMap).length % COLORS.length]; });
+    return labels.map(l => categoryColorMap[l]);
+}
+let catChart = null, hourChart = null, dailyChart = null, timelineChart = null;
+let timelineData = [];
+let watching = false;
+let currentDate = '';
+let currentCategory = '';
+let historyItems = [];
+let currentPage = 1;
+let totalPages = 1;
+let totalItems = 0;
+let perPage = 50;
+
+function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 3000);
+}
+async function apiPost(url, body) {
+    const opts = { method:'POST', headers:{'Content-Type':'application/json'} };
+    if (body) opts.body = JSON.stringify(body);
+    return (await fetch(url, opts)).json();
+}
+async function doSweep() {
+    showToast('Sweeping...');
+    const d = await apiPost('/api/sweep');
+    showToast('Sweep done: ' + d.count + ' file(s) sorted'); refresh();
+}
+function getSweepRules() {
+    return {
+        ignore_list: document.getElementById('swIgnore').checked,
+        client_match: document.getElementById('swClient').checked,
+        regex_rules: document.getElementById('swRegex').checked,
+        extension_categories: document.getElementById('swExtension').checked,
+    };
+}
+function toggleSweepPanel() {
+    document.getElementById('sweepPanel').classList.toggle('open');
+}
+document.addEventListener('click', function(e) {
+    if (!e.target.closest('.sweep-wrapper')) document.getElementById('sweepPanel').classList.remove('open');
+});
+async function doFilteredSweep() {
+    const rules = getSweepRules();
+    document.getElementById('sweepPanel').classList.remove('open');
+    showToast('Sweeping with selected rules...');
+    const d = await apiPost('/api/sweep', {rules});
+    showToast('Sweep done: ' + d.count + ' file(s) sorted'); refresh();
+}
+async function doFilteredDryRun() {
+    const rules = getSweepRules();
+    const resultsDiv = document.getElementById('sweepDryResults') || (function() {
+        const d = document.createElement('div');
+        d.className = 'sweep-dry-results';
+        d.id = 'sweepDryResults';
+        document.getElementById('sweepPanel').appendChild(d);
+        return d;
+    })();
+    resultsDiv.innerHTML = '<span style="color:var(--muted)">Scanning...</span>';
+    const d = await apiPost('/api/sweep-dry-run', {rules});
+    if (!d.results.length) {
+        resultsDiv.innerHTML = '<span style="color:var(--muted)">No files would be sorted</span>';
+        return;
+    }
+    let html = '<div style="font-weight:600;margin-bottom:4px;color:var(--primary)">' + d.would_sort + ' file(s) would be sorted</div>';
+    d.results.forEach(r => {
+        if (r.skipped) {
+            html += '<div class="sweep-dry-row"><span class="sdr-file" title="' + escapeHtml(r.file) + '">' + escapeHtml(r.file) + '</span><span class="sdr-skip">' + escapeHtml(r.reason) + '</span></div>';
+        } else {
+            html += '<div class="sweep-dry-row"><span class="sdr-file" title="' + escapeHtml(r.file) + '">' + escapeHtml(r.file) + '</span><span class="sdr-dest">' + escapeHtml(r.dest) + '</span></div>';
+        }
+    });
+    resultsDiv.innerHTML = html;
+}
+async function toggleWatcher() {
+    const btn = document.getElementById('btnWatcher');
+    btn.disabled = true;
+    showToast(watching ? 'Stopping watcher...' : 'Starting watcher...');
+    const d = await apiPost('/api/watcher');
+    watching = d.watching; updateWatcherBtn(); btn.disabled = false;
+    showToast(watching ? 'Watcher started' : 'Watcher stopped');
+}
+function updateWatcherBtn() {
+    const btn = document.getElementById('btnWatcher');
+    btn.textContent = watching ? 'Stop Watcher' : 'Start Watcher';
+    btn.className = watching ? 'btn btn-danger' : 'btn btn-primary';
+    document.getElementById('statusText').innerHTML =
+        '<span class="status-dot '+(watching?'on':'off')+'"></span>'+(watching?'Watcher running':'Watcher stopped');
+}
+function truncate(s,n){return s.length>n?s.slice(0,n)+'...':s;}
+function escapeHtml(s){const el=document.createElement('div');el.textContent=s;return el.innerHTML;}
+function onDateChange(){currentDate=document.getElementById('dateFilter').value;currentPage=1;refresh();}
+function onCategoryChange(){currentCategory=document.getElementById('categoryFilter').value;currentPage=1;refresh();}
+function getCheckedIds(){return Array.from(document.querySelectorAll('.row-cb:checked')).map(cb=>parseInt(cb.dataset.id));}
+function updateUndoBar(){
+    const n=getCheckedIds().length;
+    document.getElementById('undoBar').className=n?'undo-bar visible':'undo-bar';
+    document.getElementById('selectedCount').textContent=n;
+}
+function toggleSelectAll(){
+    const all=document.getElementById('selectAll').checked;
+    document.querySelectorAll('.row-cb:not(:disabled)').forEach(cb=>cb.checked=all);
+    updateUndoBar();
+}
+async function undoSelected(){
+    const ids=getCheckedIds(); if(!ids.length)return;
+    showToast('Undoing '+ids.length+' file(s)...');
+    const d=await apiPost('/api/undo-selected',{ids});
+    showToast(d.undone?'Undone '+d.undone+' file(s)':'Nothing to undo');
+    document.getElementById('selectAll').checked=false; refresh();
+}
+function initCharts(){
+    Chart.defaults.color='#a1a1aa';
+    Chart.defaults.borderColor='#27272a';
+    const o={animation:false};
+    catChart=new Chart(document.getElementById('catChart'),{type:'doughnut',data:{labels:[],datasets:[{data:[],backgroundColor:[]}]},options:{...o,responsive:true,plugins:{legend:{position:'bottom',labels:{boxWidth:12,padding:8,font:{size:11}}}}}});
+    hourChart=new Chart(document.getElementById('hourChart'),{type:'bar',data:{labels:Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00'),datasets:[{data:new Array(24).fill(0),backgroundColor:'#2563eb88',borderRadius:4}]},options:{...o,responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false}},y:{beginAtZero:true}}}});
+    dailyChart=new Chart(document.getElementById('dailyChart'),{type:'line',data:{labels:[],datasets:[{data:[],borderColor:'#2563eb',backgroundColor:'#2563eb22',fill:true,tension:0.3,pointRadius:4}]},options:{...o,responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false}},y:{beginAtZero:true}}}});
+    timelineChart=new Chart(document.getElementById('timelineChart'),{type:'bar',data:{labels:[],datasets:[{data:[],backgroundColor:[]}]},options:{...o,responsive:true,plugins:{legend:{display:false},tooltip:{callbacks:{title:function(items){return items[0]?.label||'';},label:function(ctx){return ctx.raw+' file(s)';}}}},scales:{x:{grid:{display:false},ticks:{maxRotation:45,font:{size:10}}},y:{beginAtZero:true,ticks:{stepSize:1}}},onClick:function(evt,el){if(el.length){const idx=el[0].index;const label=timelineChart.data.labels[idx];onTimelineClick(label);}}}});
+}
+async function refresh(){
+    const params=new URLSearchParams();
+    if(currentDate)params.set('date',currentDate);
+    if(currentCategory)params.set('category',currentCategory);
+    const q=params.toString()?'?'+params.toString():'';
+    const hParams=new URLSearchParams(params);
+    hParams.set('page',currentPage);hParams.set('per_page',perPage);
+    const [sr,hr]=await Promise.all([fetch('/api/stats'+q),fetch('/api/history?'+hParams.toString())]);
+    const d=await sr.json(), h=await hr.json();
+    watching=d.watching; updateWatcherBtn();
+    document.getElementById('sMoved').textContent=d.total_moved;
+    document.getElementById('sUndone').textContent=d.total_undone;
+    document.getElementById('sSweeps').textContent=d.total_sweeps;
+    document.getElementById('sDays').textContent=d.days_active;
+    const sel=document.getElementById('dateFilter'), prev=sel.value;
+    sel.innerHTML='<option value="">All dates</option>'+(d.available_dates||[]).map(dt=>'<option value="'+dt+'"'+(dt===prev?' selected':'')+'>'+dt+'</option>').join('');
+    const catSel=document.getElementById('categoryFilter'), prevCat=catSel.value;
+    const acats=d.available_categories||[];
+    let catOpts='<option value="">All categories</option>';
+    const catGroups={};
+    acats.forEach(c=>{const p=c.split('/')[0];if(!catGroups[p])catGroups[p]=[];catGroups[p].push(c);});
+    for(const [p,subs] of Object.entries(catGroups)){
+        if(subs.length===1&&subs[0]===p){catOpts+='<option value="'+escapeHtml(p)+'"'+(p===prevCat?' selected':'')+'>'+escapeHtml(p)+'</option>';}
+        else{catOpts+='<optgroup label="'+escapeHtml(p)+'">';subs.forEach(c=>{const label=c.includes('/')?'  '+c.split('/').slice(1).join('/'):c;catOpts+='<option value="'+escapeHtml(c)+'"'+(c===prevCat?' selected':'')+'>'+escapeHtml(label)+'</option>';});catOpts+='</optgroup>';}
+    }
+    catSel.innerHTML=catOpts;
+    const parentCats = (d.available_categories||[]).map(c=>c.split('/')[0]).filter((v,i,a)=>a.indexOf(v)===i);
+    getCategoryColors(parentCats);
+    const grouped={};
+    for(const [cat,cnt] of Object.entries(d.categories)){
+        const parent=cat.split('/')[0];
+        grouped[parent]=(grouped[parent]||0)+cnt;
+    }
+    const catLabels=Object.keys(grouped);
+    catChart.data.labels=catLabels; catChart.data.datasets[0].data=Object.values(grouped);
+    catChart.data.datasets[0].backgroundColor=getCategoryColors(catLabels); catChart.update();
+    hourChart.data.datasets[0].data=Array.from({length:24},(_,i)=>d.hourly[i]||0); hourChart.update();
+    dailyChart.data.labels=Object.keys(d.daily); dailyChart.data.datasets[0].data=Object.values(d.daily); dailyChart.update();
+    historyItems=h.items;
+    totalPages=h.pages;
+    totalItems=h.total;
+    renderHistory();
+    renderPagination();
+    refreshTimeline();
+}
+async function refreshTimeline(){
+    const catParam=currentCategory?'?category='+encodeURIComponent(currentCategory):'';
+    const tr=await fetch('/api/timeline'+catParam);
+    timelineData=await tr.json();
+    const buckets={};
+    timelineData.forEach(m=>{
+        const h=m.timestamp.slice(0,13);
+        buckets[h]=(buckets[h]||0)+1;
+    });
+    const labels=Object.keys(buckets).sort();
+    const data=labels.map(l=>buckets[l]);
+    const fromEl=document.getElementById('tlFrom'),toEl=document.getElementById('tlTo');
+    const selFrom=fromEl.value?fromEl.value.replace('T',' '):'';
+    const selTo=toEl.value?toEl.value.replace('T',' '):'';
+    const colors=labels.map(l=>{
+        const hStart=l+':00:00';
+        const hEnd=l+':59:59';
+        if(selFrom&&selTo&&hStart>=selFrom&&hEnd<=selTo+':59') return '#d97706';
+        return '#2563eb88';
+    });
+    timelineChart.data.labels=labels.map(l=>{const d=new Date(l+':00:00');return d.toLocaleDateString('en',{month:'short',day:'numeric'})+' '+d.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit',hour12:false});});
+    timelineChart.data.datasets[0].data=data;
+    timelineChart.data.datasets[0].backgroundColor=colors;
+    timelineChart.data._rawLabels=labels;
+    timelineChart.update();
+}
+
+function onTimelineClick(label){
+    const idx=timelineChart.data.labels.indexOf(label);
+    const rawLabels=timelineChart.data._rawLabels;
+    if(idx<0||!rawLabels) return;
+    const raw=rawLabels[idx];
+    const fromEl=document.getElementById('tlFrom'),toEl=document.getElementById('tlTo');
+    if(!fromEl.value||toEl.value){
+        fromEl.value=raw.replace(' ','T')+':00';
+        toEl.value='';
+    } else {
+        const clickVal=raw.replace(' ','T')+':59';
+        if(clickVal<fromEl.value){
+            toEl.value=fromEl.value.slice(0,16);
+            fromEl.value=raw.replace(' ','T')+':00';
+        } else {
+            toEl.value=clickVal;
+        }
+    }
+    updateTimelineCount();
+}
+
+function updateTimelineCount(){
+    const fromEl=document.getElementById('tlFrom'),toEl=document.getElementById('tlTo');
+    const btn=document.getElementById('tlUndoBtn');
+    const countEl=document.getElementById('tlCount');
+    if(!fromEl.value||!toEl.value){
+        countEl.textContent='';
+        btn.disabled=true;
+        refreshTimeline();
+        return;
+    }
+    const start=fromEl.value.replace('T',' ');
+    const end=toEl.value.replace('T',' ');
+    const count=timelineData.filter(m=>m.timestamp>=start&&m.timestamp<=end+':59').length;
+    countEl.textContent=count+' file(s) in range';
+    btn.disabled=count===0;
+    refreshTimeline();
+}
+
+async function undoRange(){
+    const fromEl=document.getElementById('tlFrom'),toEl=document.getElementById('tlTo');
+    if(!fromEl.value||!toEl.value) return;
+    const start=fromEl.value.replace('T',' ')+':00';
+    const end=toEl.value.replace('T',' ')+':59';
+    const count=timelineData.filter(m=>m.timestamp>=start&&m.timestamp<=end).length;
+    if(!confirm('Undo '+count+' file(s) from '+fromEl.value+' to '+toEl.value+'?')) return;
+    showToast('Undoing '+count+' file(s)...');
+    const d=await apiPost('/api/undo-range',{start,end});
+    showToast(d.undone?'Undone '+d.undone+' file(s)':'Nothing to undo');
+    fromEl.value='';toEl.value='';
+    document.getElementById('tlCount').textContent='';
+    document.getElementById('tlUndoBtn').disabled=true;
+    refresh();
+}
+
+function renderHistory(){
+    const q=(document.getElementById('historySearch').value||'').toLowerCase();
+    const filtered=q?historyItems.filter(i=>i.file.toLowerCase().includes(q)||i.dest_display.toLowerCase().includes(q)):historyItems;
+    const tbody=document.getElementById('historyBody');
+    tbody.innerHTML=filtered.map(item=>{
+        const gone=!item.exists;
+        const rule=item.rule||'';
+        return '<tr class="'+(gone?'row-gone':'')+'"><td><input type="checkbox" class="row-cb" data-id="'+item.id+'"'
+            +(gone?' disabled title="File no longer exists"':'')+' onchange="updateUndoBar()"></td>'
+            +'<td>'+escapeHtml(item.timestamp)+'</td>'
+            +'<td title="'+escapeHtml(item.file)+'">'+escapeHtml(item.file)+'</td>'
+            +'<td title="'+escapeHtml(item.dest_display)+'">'+escapeHtml(item.dest_display)+'</td>'
+            +'<td>'+escapeHtml(rule)+'</td>'
+            +'<td>'+(gone?'<span style="color:var(--danger);font-size:11px">Missing</span>':'<span style="color:var(--success);font-size:11px">Exists</span>')+'</td></tr>';
+    }).join('');
+    updateUndoBar();
+}
+function filterHistory(){renderHistory();}
+function goToPage(p){if(p<1||p>totalPages||p===currentPage)return;currentPage=p;refresh();}
+function changePerPage(val){perPage=parseInt(val);currentPage=1;refresh();}
+function renderPagination(){
+    const el=document.getElementById('pagination');
+    const sizes=[10,25,50,100];
+    let html='';
+    if(totalPages>1){
+        html+='<button onclick="goToPage(1)"'+(currentPage===1?' disabled':'')+'>&#171;</button>';
+        html+='<button onclick="goToPage(currentPage-1)"'+(currentPage===1?' disabled':'')+'>&#8249;</button>';
+        const start=Math.max(1,currentPage-2),end=Math.min(totalPages,currentPage+2);
+        if(start>1)html+='<span class="page-info">...</span>';
+        for(let i=start;i<=end;i++){
+            html+='<button onclick="goToPage('+i+')"'+(i===currentPage?' class="active"':'')+'>'+i+'</button>';
+        }
+        if(end<totalPages)html+='<span class="page-info">...</span>';
+        html+='<button onclick="goToPage(currentPage+1)"'+(currentPage===totalPages?' disabled':'')+'>&#8250;</button>';
+        html+='<button onclick="goToPage(totalPages)"'+(currentPage===totalPages?' disabled':'')+'>&#187;</button>';
+    }
+    html+='<span class="page-info">'+totalItems+' items</span>';
+    html+='<select class="per-page-select" onchange="changePerPage(this.value)">';
+    sizes.forEach(s=>{html+='<option value="'+s+'"'+(s===perPage?' selected':'')+'>'+s+' / page</option>';});
+    html+='</select>';
+    el.innerHTML=html;
+}
+initCharts(); refresh(); setInterval(refresh,10000);
+
+const dz=document.getElementById('dropZone');
+const dr=document.getElementById('dropResults');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag-over');});
+dz.addEventListener('dragleave',()=>{dz.classList.remove('drag-over');});
+dz.addEventListener('drop',async e=>{
+    e.preventDefault();
+    dz.classList.remove('drag-over');
+    const files=e.dataTransfer.files;
+    if(!files.length)return;
+    const names=Array.from(files).map(f=>f.name).slice(0,20);
+    dr.innerHTML='<p style="color:var(--muted);font-size:12px">Testing '+names.length+' file(s)...</p>';
+    const results=await Promise.all(names.map(async name=>{
+        const r=await fetch('/api/test-sort',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filename:name})});
+        return r.json();
+    }));
+    let html='<table style="width:100%"><thead><tr><th>File</th><th>Rule</th><th>Destination</th></tr></thead><tbody>';
+    results.forEach(item=>{
+        const matched=item.steps.find(s=>s.matched);
+        const ruleName=matched?matched.name:'Unknown';
+        if(item.outcome==='skip'){
+            html+='<tr class="drop-result-row"><td>'+escapeHtml(item.filename)+'</td>'
+                +'<td><span class="drop-result-rule rule-skipped">Skipped</span></td>'
+                +'<td style="color:var(--muted)">'+escapeHtml(item.reason)+'</td></tr>';
+        }else{
+            const cls=ruleName==='Client Match'?'rule-client':ruleName==='Regex Rules'?'rule-regex':'rule-extension';
+            html+='<tr class="drop-result-row"><td>'+escapeHtml(item.filename)+'</td>'
+                +'<td><span class="drop-result-rule '+cls+'">'+escapeHtml(ruleName)+'</span></td>'
+                +'<td>'+escapeHtml(item.destination||'')+'</td></tr>';
+        }
+    });
+    html+='</tbody></table>';
+    dr.innerHTML=html;
+});
+
+let dupData=[];
+function formatSize(b){
+    if(b<1024)return b+' B';
+    if(b<1048576)return (b/1024).toFixed(1)+' KB';
+    return (b/1048576).toFixed(1)+' MB';
+}
+async function loadDupFolders(){
+    const sel=document.getElementById('dupFolder');
+    const r=await fetch('/api/settings');
+    const s=await r.json();
+    const folders=s.watched_folders||[];
+    sel.innerHTML='';
+    folders.forEach(wf=>{
+        const opt=document.createElement('option');
+        const out=wf.output||'';
+        opt.value=out||wf.path;
+        opt.textContent=out||wf.path;
+        opt.title=out||wf.path;
+        sel.appendChild(opt);
+    });
+    const custom=document.createElement('option');
+    custom.value='__custom__';
+    custom.textContent='Custom path…';
+    sel.appendChild(custom);
+}
+function toggleDupCustom(){
+    const sel=document.getElementById('dupFolder');
+    const inp=document.getElementById('dupCustomFolder');
+    inp.style.display=sel.value==='__custom__'?'inline-block':'none';
+}
+loadDupFolders();
+async function scanDuplicates(){
+    const c=document.getElementById('dupContainer');
+    c.innerHTML='<p class="dup-empty">Scanning...</p>';
+    document.getElementById('dupCount').textContent='';
+    document.getElementById('dupDeleteBar').classList.remove('visible');
+    const sel=document.getElementById('dupFolder').value;
+    const folder=sel==='__custom__'?document.getElementById('dupCustomFolder').value.trim():sel;
+    if(!folder){c.innerHTML='<p class="dup-empty">Enter a folder path</p>';return;}
+    const r=await fetch('/api/duplicates?folder='+encodeURIComponent(folder));
+    dupData=await r.json();
+    if(!dupData.length){
+        c.innerHTML='<p class="dup-empty">No duplicates found</p>';
+        document.getElementById('dupCount').textContent='0 groups';
+        return;
+    }
+    let totalDups=dupData.reduce((s,g)=>s+g.duplicates.length,0);
+    document.getElementById('dupCount').textContent=dupData.length+' group'+(dupData.length!==1?'s':'')+', '+totalDups+' duplicate'+(totalDups!==1?'s':'');
+    renderDuplicates();
+}
+function renderDuplicates(){
+    const c=document.getElementById('dupContainer');
+    let html='';
+    dupData.forEach((group,gi)=>{
+        const origName=group.original?group.original.name:group.key.split(/[\\/]/).pop();
+        html+='<div class="dup-group"><div class="dup-group-header">'
+            +'<span class="dup-folder">'+escapeHtml(group.folder)+'</span>'
+            +'<span class="dup-original">'+escapeHtml(origName)+'</span>'
+            +'</div>';
+        if(group.original){
+            html+='<div class="dup-file-row is-original">'
+                +'<span style="width:30px"></span>'
+                +'<span class="dup-name">'+escapeHtml(group.original.name)+' <span style="font-size:10px;color:var(--success)">(original)</span></span>'
+                +'<span class="dup-size">'+formatSize(group.original.size)+'</span>'
+                +'<span class="dup-date">'+escapeHtml(group.original.modified)+'</span>'
+                +'</div>';
+        }
+        group.duplicates.forEach((d,di)=>{
+            const sameSize=group.original&&d.size===group.original.size;
+            html+='<div class="dup-file-row is-copy">'
+                +'<input type="checkbox" class="dup-cb" data-path="'+escapeHtml(d.path)+'" onchange="updateDupBar()">'
+                +'<span class="dup-name">'+escapeHtml(d.name)+'</span>'
+                +'<span class="dup-size"'+(sameSize?' style="color:var(--success)"':'')+'>'+formatSize(d.size)+(sameSize?' &#10003;':'')+'</span>'
+                +'<span class="dup-date">'+escapeHtml(d.modified)+'</span>'
+                +'</div>';
+        });
+        html+='</div>';
+    });
+    c.innerHTML=html;
+}
+function updateDupBar(){
+    const cbs=document.querySelectorAll('.dup-cb:checked');
+    document.getElementById('dupSelectedCount').textContent=cbs.length;
+    document.getElementById('dupDeleteBar').classList.toggle('visible',cbs.length>0);
+}
+function toggleDupSelectAll(){
+    const val=document.getElementById('dupSelectAll').checked;
+    document.querySelectorAll('.dup-cb').forEach(cb=>{cb.checked=val;});
+    updateDupBar();
+}
+async function deleteSelectedDups(){
+    const paths=Array.from(document.querySelectorAll('.dup-cb:checked')).map(cb=>cb.dataset.path);
+    if(!paths.length)return;
+    if(!confirm('Delete '+paths.length+' duplicate file'+(paths.length!==1?'s':'')+'? This cannot be undone.')){return;}
+    const r=await fetch('/api/duplicates/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths})});
+    const d=await r.json();
+    showToast(d.deleted+' file'+(d.deleted!==1?'s':'')+' deleted');
+    if(d.errors.length)showToast(d.errors.join('; '),true);
+    scanDuplicates();
+}
+</script>
+</body>
+</html>

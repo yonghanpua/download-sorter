@@ -114,7 +114,7 @@ Opens a dashboard at `http://localhost:5000` with:
 - Global category filter — filter all stats, charts, and history by category
 - Date picker to filter all stats and history by day
 - Start/stop the watcher (via tray integration or Task Scheduler fallback)
-- Sweep trigger button
+- Sweep with rule toggles — choose which sorting rules to apply (client match, regex, extension, ignore list) with a dry-run preview option
 - Undo timeline — visual bar chart of moves over time; click two bars or use date pickers to select a range, then batch undo all moves in that range
 - Drag-and-drop rule tester — drop files from your desktop to preview which rule matches and where they'd go, without moving anything
 - Duplicate scanner — find files with `(1)`, `(2)` suffixes in sorted folders, review side-by-side with originals, and bulk delete

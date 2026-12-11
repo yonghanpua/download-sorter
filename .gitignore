@@ -7,4 +7,4 @@ fileSorter.db
 fileSorter.db-wal
 fileSorter.db-shm
 .pytest_cache/
-dashboard.html
+/dashboard.html

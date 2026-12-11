@@ -312,7 +312,7 @@ def undo_selected(move_ids: list[int]) -> int:
     return undone
 
 
-def sweep(base: Path = None, output: Path = None) -> int:
+def sweep(base: Path = None, output: Path = None, rules: dict = None) -> int:
     if base is None:
         base = config.DOWNLOADS_FOLDER
     if output is None:
@@ -320,7 +320,7 @@ def sweep(base: Path = None, output: Path = None) -> int:
     count = 0
     for item in list(base.iterdir()):
         if item.is_file():
-            if sort_file(item, output):
+            if sort_file(item, output, rules):
                 count += 1
     if count:
         db.record_sweep(count)
