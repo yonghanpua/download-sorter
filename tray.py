@@ -175,7 +175,7 @@ def _watcher_label(item):
     return "Pause Watcher" if is_watching() else "Start Watcher"
 
 
-def run(start_watcher: bool = True, dashboard: bool = True):
+def run(start_watcher: bool = False, dashboard: bool = True):
     global _icon
 
     db.init_db()

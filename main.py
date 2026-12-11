@@ -144,7 +144,7 @@ def main():
     elif args.mode == "tray":
         from tray import run as tray_run
 
-        tray_run(start_watcher=True, dashboard=True)
+        tray_run(start_watcher=False, dashboard=True)
     else:
         if not args.folder.is_dir():
             log.error("Folder does not exist: %s", args.folder)

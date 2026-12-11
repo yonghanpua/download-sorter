@@ -70,12 +70,30 @@ def get_client_project(path: Path, client: str) -> str | None:
     return None
 
 
-def get_client_subcategory(path: Path) -> str | None:
+def match_client_subcategory(path: Path, use_regex: bool = True) -> tuple[str | None, str | None, str | None]:
     name_lower = path.stem.lower()
     for keyword, subcategory in config.CLIENT_KEYWORD_MAP.items():
         if keyword in name_lower:
-            return subcategory
-    return config.CLIENT_EXTENSION_MAP.get(path.suffix.lower())
+            return subcategory, "keyword", keyword
+    if use_regex:
+        for subcategory, rules in config.CLIENT_SUBCATEGORIES.items():
+            for pattern in rules.get("regex_rules", []):
+                if pattern in config.REGEX_RULES and re.search(pattern, path.name):
+                    return subcategory, "regex", pattern
+    subcategory = config.CLIENT_EXTENSION_MAP.get(path.suffix.lower())
+    return subcategory, "extension" if subcategory else None, path.suffix.lower() if subcategory else None
+
+
+def get_client_subcategory(path: Path, use_regex: bool = True) -> str | None:
+    return match_client_subcategory(path, use_regex)[0]
+
+
+def client_subcategory_destination(subcategory: str) -> str:
+    if not config.CLIENT_FOLDER_ORDER:
+        return subcategory
+    folder, separator, remainder = subcategory.partition("/")
+    index = config.CLIENT_FOLDER_ORDER.index(folder) + 1
+    return f"{index:02d}. {config.client_folder_name(folder)}{separator}{remainder}"
 
 
 def resolve_duplicate(dest: Path, max_attempts: int = 1000) -> Path:
@@ -203,12 +221,12 @@ def dry_run(filename: str, rules: dict = None) -> dict | None:
 
     if client:
         project = get_client_project(path, client)
-        subcategory = get_client_subcategory(path)
+        subcategory = get_client_subcategory(path, rules.get("regex_rules", True))
         dest_parts = [client]
         if project:
             dest_parts.append(project)
         if subcategory:
-            dest_parts.append(subcategory)
+            dest_parts.append(client_subcategory_destination(subcategory))
         return {"category": client, "rule": "Client Match",
                 "dest": "/".join(dest_parts), "skipped": False}
 
@@ -254,12 +272,12 @@ def sort_file(path: Path, base: Path = None, rules: dict = None) -> Path | None:
     rule = ""
     if client:
         project = get_client_project(path, client)
-        subcategory = get_client_subcategory(path)
+        subcategory = get_client_subcategory(path, rules.get("regex_rules", True))
         client_dir = base / client
         if project:
             client_dir = client_dir / project
         if subcategory:
-            dest_dir = client_dir / subcategory
+            dest_dir = client_dir / client_subcategory_destination(subcategory)
         else:
             dest_dir = client_dir
         category = client

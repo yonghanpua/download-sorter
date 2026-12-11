@@ -1,6 +1,10 @@
 # setup.ps1 - Register Windows Task Scheduler tasks for fileSorter
 # Run with: powershell -ExecutionPolicy Bypass -File setup.ps1
 
+param(
+    [switch]$EnableScheduledSweep
+)
+
 $ProjectDir = $PSScriptRoot
 $PythonW = Join-Path $ProjectDir ".venv\Scripts\pythonw.exe"
 $Python  = Join-Path $ProjectDir ".venv\Scripts\python.exe"
@@ -32,33 +36,37 @@ Register-ScheduledTask `
     -Action $watchAction `
     -Trigger $watchTrigger `
     -Settings $watchSettings `
-    -Description "fileSorter system tray icon with real-time watcher and dashboard" `
+    -Description "fileSorter system tray icon with dashboard (watcher starts paused)" `
     -Force | Out-Null
 
-Write-Host "[OK] FileSorter-Watch  - runs on logon (system tray with watcher + dashboard)" -ForegroundColor Green
+Write-Host "[OK] FileSorter-Watch  - runs on logon (watcher starts paused)" -ForegroundColor Green
 
-# --- Task 2: Daily sweep at 2 AM ---
-$sweepAction = New-ScheduledTaskAction `
-    -Execute $Python `
-    -Argument "main.py sweep --log-dir logs" `
-    -WorkingDirectory $ProjectDir
+if ($EnableScheduledSweep) {
+    # --- Optional task: Daily sweep at 2 AM ---
+    $sweepAction = New-ScheduledTaskAction `
+        -Execute $Python `
+        -Argument "main.py sweep --log-dir logs" `
+        -WorkingDirectory $ProjectDir
 
-$sweepTrigger = New-ScheduledTaskTrigger -Daily -At "2:00AM"
+    $sweepTrigger = New-ScheduledTaskTrigger -Daily -At "2:00AM"
 
-$sweepSettings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable
+    $sweepSettings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable
 
-Register-ScheduledTask `
-    -TaskName "FileSorter-Sweep" `
-    -Action $sweepAction `
-    -Trigger $sweepTrigger `
-    -Settings $sweepSettings `
-    -Description "Daily sweep of Downloads folder at 2 AM" `
-    -Force | Out-Null
+    Register-ScheduledTask `
+        -TaskName "FileSorter-Sweep" `
+        -Action $sweepAction `
+        -Trigger $sweepTrigger `
+        -Settings $sweepSettings `
+        -Description "Daily sweep of Downloads folder at 2 AM" `
+        -Force | Out-Null
 
-Write-Host "[OK] FileSorter-Sweep - runs daily at 2:00 AM" -ForegroundColor Green
+    Write-Host "[OK] FileSorter-Sweep - runs daily at 2:00 AM" -ForegroundColor Green
+} elseif (Get-ScheduledTask -TaskName "FileSorter-Sweep" -ErrorAction SilentlyContinue) {
+    Write-Warning "An existing FileSorter-Sweep task was left unchanged and may still run."
+}
 Write-Host ""
 Write-Host "The tray icon will appear automatically on next logon." -ForegroundColor Cyan
 Write-Host "To start it right now:" -ForegroundColor Cyan

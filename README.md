@@ -70,7 +70,7 @@ python -m venv .venv
 .venv\Scripts\python main.py tray
 ```
 
-Launches a system tray icon that bundles everything: real-time watcher, web dashboard (localhost:5000), and quick actions. Right-click the tray icon for:
+Launches a system tray icon with a web dashboard (localhost:5000) and quick actions. The watcher starts paused; select **Start Watcher** when you want real-time sorting. Right-click the tray icon for:
 
 - **Pause/Start Watcher** — toggle file watching on/off
 - **Sweep Now** — one-time batch sort
@@ -208,12 +208,23 @@ Run once from an elevated PowerShell:
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
 
-This registers two scheduled tasks:
+This registers the tray task; it does not start watching automatically:
 
 | Task | Trigger | Purpose |
 |---|---|---|
-| `FileSorter-Watch` | On logon | System tray icon with watcher + dashboard + cron sweep |
-| `FileSorter-Sweep` | Daily at 2:00 AM | Batch sweep safety net (fallback if tray isn't running) |
+| `FileSorter-Watch` | On logon | System tray icon and dashboard; watcher starts paused |
+
+Automatic sweeps are disabled by default. To optionally register a separate daily sweep at 2 AM, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup.ps1 -EnableScheduledSweep
+```
+
+Existing Task Scheduler tasks are not removed or disabled by setup. To disable a previously registered daily sweep:
+
+```powershell
+Disable-ScheduledTask -TaskName 'FileSorter-Sweep'
+```
 
 Start the tray immediately:
 
@@ -221,7 +232,7 @@ Start the tray immediately:
 Start-ScheduledTask -TaskName 'FileSorter-Watch'
 ```
 
-Remove both tasks:
+Remove the tray task and, if registered, the optional sweep task:
 
 ```powershell
 Unregister-ScheduledTask -TaskName 'FileSorter-Watch' -Confirm:$false
@@ -265,15 +276,26 @@ Example: `AKSS_alpha_proposal.pptx` → `AKSS/Project Alpha/01. Commercial/Propo
 
 If no project keyword matches, the file is sorted directly into the client's sub-category folder (same as before). Projects are fully optional — leave `CLIENT_PROJECTS` empty to disable.
 
+To rename a project, use **Settings → Client Projects → Edit**, confirm the new name, then save settings. Its keywords are retained. The new name applies to future destinations; existing folders and files are not renamed or moved.
+
 #### Client Sub-categories
 
-Sub-categories support nested paths using `/` (same as file categories). They are matched by **keyword first, then file extension** as fallback:
+Sub-categories support nested paths using `/` (same as file categories). Client filenames are matched by **keyword first, then linked regex rules, then file extension** as fallback. Regex patterns are checked against the full filename; keywords take priority if both match. A watched folder's Regex Rules toggle also enables or disables its linked regex matching.
+
+Use **Edit** beside a client folder or sub-category to change its name while retaining its rules. Renaming a top-level folder updates all its sub-categories. Save settings to apply the change; existing folders and files are not moved or renamed.
+
+To order the top-level folders within each client or project, open **Settings → Client Sub-categories** and drag the folder handles (or use the arrow buttons), then save. This enables **Automatically number client folders**, assigning `01.`, `02.`, etc. in the chosen order. Existing leading numeric prefixes are replaced, not duplicated. Disable the checkbox to keep the configured names unchanged. This affects future sorting only: existing folders and files are not moved or renamed, so changing the order may create additional folders alongside them. Undo history remains unchanged.
+
+To link an existing regex rule, add the rule in **Settings → Regex Rules**, then open the desired **Client Sub-category**, select it under **Linked Regex Rules**, click **Add**, and save. For client matches, the linked sub-category determines the destination, not the regex rule's folder. For non-client files, the rule still routes to its configured folder. Links apply to all clients, like other client sub-category rules. Remove the link before deleting the regex rule.
+
+For example, the pattern `(?i)^P\d{2}[A-Z]{3}\d+_SG-[a-z]\.(docx|xlsx|pdf)$` can be linked to `01. Commercial/Proposals`. It matches proposal names such as `P26CCC17_SG-a.xlsx` regardless of the three-letter client code. If an invoice uses exactly the same naming pattern, a regex alone cannot distinguish it from a proposal.
 
 ```python
 CLIENT_SUBCATEGORIES = {
     "01. Commercial/Proposals": {
         "keywords": ["proposal", "quote", "tender", "bid", "rfq"],
         "extensions": {".ppt", ".pptx"},
+        # "regex_rules": [r"(?i)^P\d{2}[A-Z]{3}\d+_SG-[a-z]\.(docx|xlsx|pdf)$"],
     },
     "01. Commercial/Contracts": {
         "keywords": ["contract", "agreement", "nda"],
@@ -421,7 +443,7 @@ The subfolder hierarchy is created automatically — no other code changes neede
 Configure how often the automatic sweep runs using a cron expression:
 
 ```python
-SWEEP_CRON = "0 2 * * *"    # daily at 2:00 AM (default)
+SWEEP_CRON = ""             # disabled by default
 ```
 
 Common schedules:
@@ -434,7 +456,7 @@ Common schedules:
 | `0 8 * * 1-5` | Weekdays at 8:00 AM |
 | `0 9,18 * * *` | Twice daily at 9 AM and 6 PM |
 
-Set to an empty string to disable scheduled sweeps. The schedule runs inside the tray process — no external Task Scheduler dependency. The Settings page includes a cron cheat sheet and live preview of the next run time.
+Set a cron expression to enable scheduled sweeps inside the tray process, independently of the watcher. Existing `config.json` or database overrides can still enable this schedule; clear **Sweep Schedule** in Settings and save to disable it. The optional Windows `FileSorter-Sweep` task is separate. The Settings page includes a cron cheat sheet and live preview of the next run time.
 
 ## Sorting Priority
 
@@ -467,6 +489,7 @@ fileSorter/
 ├── test_sorter.py   # sorting behavior tests
 ├── test_config.py   # configuration validation tests
 ├── test_dashboard.py # dashboard API tests
+├── test_tray.py     # tray startup tests
 ├── setup.ps1        # Windows Task Scheduler registration
 └── requirements.txt # Dependencies: watchdog, pytest, flask, winotify, pystray, Pillow
 ```

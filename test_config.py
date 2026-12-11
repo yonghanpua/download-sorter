@@ -19,6 +19,19 @@ def test_default_settings_pass_validation():
     config.validate_overrides(config._DEFAULTS)
 
 
+def test_sweep_schedule_is_disabled_by_default_but_saved_setting_is_preserved(monkeypatch):
+    monkeypatch.setattr(config, "SWEEP_CRON", config.SWEEP_CRON)
+    monkeypatch.setattr(config, "_load_json_config", lambda: {})
+    monkeypatch.setattr(db, "get_all_settings", lambda: {})
+
+    config.load_overrides()
+    assert config.SWEEP_CRON == ""
+
+    monkeypatch.setattr(db, "get_all_settings", lambda: {"sweep_cron": "0 2 * * *"})
+    config.load_overrides()
+    assert config.SWEEP_CRON == "0 2 * * *"
+
+
 def test_load_overrides_skips_invalid_database_settings(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(config, "CONFIG_JSON", tmp_path / "missing-config.json")
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "settings.db")

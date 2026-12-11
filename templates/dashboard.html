@@ -86,7 +86,10 @@ input[type="checkbox"] { cursor: pointer; accent-color: var(--primary); }
 .drop-zone p { margin: 0; font-size: 12px; }
 .drop-results { margin-top: 16px; text-align: left; }
 .drop-results table { margin: 0 auto; }
-.drop-result-row td { padding: 4px 12px; font-size: 12px; }
+.drop-result-row td {
+    padding: 4px 12px; font-size: 12px; white-space: normal;
+    overflow-wrap: anywhere; text-overflow: clip;
+}
 .drop-result-rule {
     display: inline-block; padding: 2px 8px; border-radius: 10px;
     font-size: 11px; font-weight: 600;
@@ -185,7 +188,7 @@ input[type="checkbox"] { cursor: pointer; accent-color: var(--primary); }
 
 <div class="drop-zone" id="dropZone">
     <h3>Drop files here to test sorting rules</h3>
-    <p>Drag files from your desktop to preview which rule matches &mdash; nothing will be moved</p>
+    <p>Drag files from your desktop to preview which rule matches &mdash; nothing will be moved. Destinations are relative to the sort folder or configured output folder.</p>
     <div class="drop-results" id="dropResults"></div>
 </div>
 

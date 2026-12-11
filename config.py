@@ -13,7 +13,7 @@ DOWNLOADS_FOLDER = Path.home() / "Downloads"
 
 DEBOUNCE_SECONDS = 3
 NOTIFICATIONS_ENABLED = True
-SWEEP_CRON = "0 2 * * *"
+SWEEP_CRON = ""
 
 WATCHED_FOLDERS: list[dict] = [
     {
@@ -103,6 +103,7 @@ CLIENTS: dict[str, list[str]] = {
 }
 
 CLIENT_PROJECTS: dict[str, dict[str, list[str]]] = {}
+CLIENT_FOLDER_ORDER: list[str] = []
 
 CLIENT_SUBCATEGORIES: dict[str, dict] = {
     "01. Commercial/Proposals": {
@@ -209,6 +210,11 @@ def _rebuild_maps():
     for subcat, rules in CLIENT_SUBCATEGORIES.items():
         for kw in rules.get("keywords", []):
             CLIENT_KEYWORD_MAP[kw.lower()] = subcat
+        for pattern in rules.get("regex_rules", []):
+            if pattern not in REGEX_RULES:
+                logging.getLogger("fileSorter").warning(
+                    "Client sub-category %s references a missing regex rule: %s", subcat, pattern
+                )
     CLIENT_EXTENSION_MAP = {}
     for subcat, rules in CLIENT_SUBCATEGORIES.items():
         exts = set(rules.get("extensions", set()))
@@ -238,11 +244,13 @@ _DEFAULTS = {
     "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
     "clients": copy.deepcopy(CLIENTS),
     "client_projects": copy.deepcopy(CLIENT_PROJECTS),
+    "client_folder_order": list(CLIENT_FOLDER_ORDER),
     "client_subcategories": {
         k: {
             "keywords": list(v["keywords"]),
             "extensions": sorted(v.get("extensions", set())),
             "categories": list(v.get("categories", [])),
+            "regex_rules": list(v.get("regex_rules", [])),
         }
         for k, v in CLIENT_SUBCATEGORIES.items()
     },
@@ -322,11 +330,13 @@ def export_json_config(path: Path = None) -> Path:
         "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
         "clients": copy.deepcopy(CLIENTS),
         "client_projects": copy.deepcopy(CLIENT_PROJECTS),
+        "client_folder_order": list(CLIENT_FOLDER_ORDER),
         "client_subcategories": {
             k: {
                 "keywords": list(v["keywords"]),
                 "extensions": sorted(v.get("extensions", set())),
                 "categories": list(v.get("categories", [])),
+                "regex_rules": list(v.get("regex_rules", [])),
             }
             for k, v in CLIENT_SUBCATEGORIES.items()
         },
@@ -341,7 +351,7 @@ def _apply_overrides(overrides: dict):
     """Apply a dict of setting overrides to the module globals."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
-    global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS
+    global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
 
     validate_overrides(overrides)
 
@@ -359,12 +369,15 @@ def _apply_overrides(overrides: dict):
         CLIENTS = overrides["clients"]
     if "client_projects" in overrides:
         CLIENT_PROJECTS = overrides["client_projects"]
+    if "client_folder_order" in overrides:
+        CLIENT_FOLDER_ORDER = list(overrides["client_folder_order"])
     if "client_subcategories" in overrides:
         CLIENT_SUBCATEGORIES = {
             k: {
                 "keywords": v.get("keywords", []),
                 "extensions": set(v.get("extensions", [])),
                 "categories": list(v.get("categories", [])),
+                "regex_rules": list(v.get("regex_rules", [])),
             }
             for k, v in overrides["client_subcategories"].items()
         }
@@ -430,6 +443,11 @@ def validate_overrides(overrides: dict) -> None:
             for name, keywords in client_projects.items():
                 require_string(name, "project name")
                 require_string_list(keywords, f"client_projects['{client}']['{name}']")
+    if "client_folder_order" in overrides:
+        order = overrides["client_folder_order"]
+        require_string_list(order, "client_folder_order")
+        if any(not name.strip() for name in order) or len(set(order)) != len(order):
+            raise ValueError("client_folder_order must contain unique non-empty folder names")
     if "client_subcategories" in overrides:
         subcategories = overrides["client_subcategories"]
         if not isinstance(subcategories, dict):
@@ -438,9 +456,14 @@ def validate_overrides(overrides: dict) -> None:
             require_string(name, "client sub-category name")
             if not isinstance(rules, dict):
                 raise ValueError(f"client_subcategories['{name}'] must be an object")
-            for key in ("keywords", "extensions", "categories"):
+            for key in ("keywords", "extensions", "categories", "regex_rules"):
                 if key in rules:
                     require_string_list(rules[key], f"client_subcategories['{name}']['{key}']")
+            for pattern in rules.get("regex_rules", []):
+                try:
+                    re.compile(pattern)
+                except re.error as e:
+                    raise ValueError(f"client_subcategories['{name}'] has invalid regex '{pattern}': {e}") from e
     if "ignore_list" in overrides:
         require_string_list(overrides["ignore_list"], "ignore_list")
     if "regex_rules" in overrides:
@@ -477,11 +500,49 @@ def validate_overrides(overrides: dict) -> None:
         require_string(overrides["active_profile"], "active_profile")
 
 
+def validate_regex_references(subcategories: dict, regex_rules: dict) -> None:
+    for name, rules in subcategories.items():
+        for pattern in rules.get("regex_rules", []):
+            if pattern not in regex_rules:
+                raise ValueError(f"client_subcategories['{name}'] references missing regex rule '{pattern}'")
+
+
+def client_folder_name(name: str) -> str:
+    return re.sub(r"^\d+\.\s+", "", name)
+
+
+def validate_client_folder_order(subcategories: dict, order: list[str]) -> None:
+    if not order:
+        return
+    folders = {name.split("/", 1)[0] for name in subcategories}
+    if set(order) != folders:
+        raise ValueError("client_folder_order must include each client sub-category folder exactly once")
+    labels = [client_folder_name(name).casefold() for name in order]
+    if any(not name.strip() for name in labels) or len(set(labels)) != len(labels):
+        raise ValueError("Client folder names must be distinct after removing numeric prefixes")
+
+
+def validate_layered_regex_references(overrides: dict) -> None:
+    json_settings = _load_json_config()
+    subcategories = overrides.get(
+        "client_subcategories",
+        json_settings.get("client_subcategories", _DEFAULTS["client_subcategories"]),
+    )
+    regex_rules = overrides.get(
+        "regex_rules", json_settings.get("regex_rules", _DEFAULTS["regex_rules"])
+    )
+    validate_regex_references(subcategories, regex_rules)
+    order = overrides.get(
+        "client_folder_order", json_settings.get("client_folder_order", _DEFAULTS["client_folder_order"])
+    )
+    validate_client_folder_order(subcategories, order)
+
+
 def load_overrides():
     """Reset to code defaults, then apply config.json, then DB overrides."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
-    global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS
+    global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
 
     DOWNLOADS_FOLDER = Path(_DEFAULTS["downloads_folder"])
     DEBOUNCE_SECONDS = _DEFAULTS["debounce_seconds"]
@@ -490,11 +551,13 @@ def load_overrides():
     CATEGORIES = {k: set(v) for k, v in _DEFAULTS["categories"].items()}
     CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
     CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
+    CLIENT_FOLDER_ORDER = list(_DEFAULTS["client_folder_order"])
     CLIENT_SUBCATEGORIES = {
         k: {
             "keywords": list(v["keywords"]),
             "extensions": set(v.get("extensions", [])),
             "categories": list(v.get("categories", [])),
+            "regex_rules": list(v.get("regex_rules", [])),
         }
         for k, v in _DEFAULTS["client_subcategories"].items()
     }
@@ -515,4 +578,5 @@ def load_overrides():
         except ValueError as e:
             logging.getLogger("fileSorter").warning("Database settings are invalid, skipping: %s", e)
 
+    validate_client_folder_order(CLIENT_SUBCATEGORIES, CLIENT_FOLDER_ORDER)
     _rebuild_maps()

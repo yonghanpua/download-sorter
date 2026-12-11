@@ -35,6 +35,13 @@
     display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
 }
 .cat-header strong { font-size: 14px; }
+.project-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.project-actions[hidden] { display: none; }
+.name-rename-input {
+    flex: 1; min-width: 0; margin-right: 8px; padding: 6px 10px;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--text); font-size: 13px;
+}
 .tree { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .tree-node { border-bottom: 1px solid var(--border); }
 .tree-node:last-child { border-bottom: none; }
@@ -43,6 +50,10 @@
     cursor: pointer; user-select: none; transition: background 0.15s;
 }
 .tree-row:hover { background: rgba(255,255,255,0.03); }
+.folder-order-controls { display: inline-flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.folder-order-controls[hidden] { display: none; }
+.folder-drag-handle { cursor: grab; padding: 4px; color: var(--muted); user-select: none; }
+.folder-dragging { opacity: 0.45; }
 .tree-chevron {
     width: 16px; font-size: 10px; color: var(--muted); transition: transform 0.2s;
     flex-shrink: 0; text-align: center;
@@ -468,7 +479,7 @@
     <div class="field">
         <label>Sweep Schedule (cron expression)</label>
         <div style="display:flex;gap:8px;align-items:center">
-            <input type="text" id="cfgSweepCron" placeholder="0 2 * * *" style="flex:1">
+            <input type="text" id="cfgSweepCron" placeholder="Disabled (e.g. 0 2 * * *)" style="flex:1">
             <span id="cronNext" style="font-size:11px;color:var(--muted);white-space:nowrap"></span>
         </div>
         <p style="font-size:11px;color:var(--muted);margin:4px 0 0">Leave empty to disable scheduled sweeps.</p>
@@ -546,7 +557,7 @@
     <div class="section-header">
         <h3><span class="step-badge match">5</span>Client Projects</h3>
     </div>
-    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Optional — files matching a project keyword are sorted into a project subfolder within the client folder.</p>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Optional — files matching a project keyword are sorted into a project subfolder within the client folder. Editing a project name affects future destinations only; existing folders are not renamed.</p>
     <div id="projectContainer"></div>
     <div class="add-row" style="margin-top:10px">
         <select id="newProjectClient" style="max-width:180px"></select>
@@ -559,6 +570,10 @@
 <div class="chart-card step-match">
     <div class="section-header">
         <h3><span class="step-badge match">5</span>Client Sub-categories</h3>
+    </div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+        <label><input type="checkbox" id="numberClientFolders" onchange="refreshFolderNumbering()"> Automatically number client folders</label>
+        <p>Use Edit to rename folders or sub-categories. Drag the folder handles or use the arrow buttons to reorder. Changes affect future destinations only; existing folders and files are not moved or renamed.</p>
     </div>
     <div id="subcatContainer"></div>
     <div class="add-row" style="margin-top:10px">
@@ -692,10 +707,11 @@
 
         <div class="help-section">
             <h4><span class="help-icon">&#9881;</span> System Tray (recommended)</h4>
-            <p>The easiest way to run fileSorter. It starts the file watcher, web dashboard, and scheduled sweeps all in one:</p>
+            <p>The easiest way to run fileSorter. It starts the web dashboard with the watcher paused:</p>
             <code class="help-cmd">python main.py tray</code>
             <ul>
                 <li>Green icon = watcher is active, grey = paused</li>
+                <li>Select Start Watcher to enable real-time sorting; scheduled sweeps are optional</li>
                 <li>Right-click the tray icon for Pause/Resume, Sweep Now, Open Dashboard, or Quit</li>
                 <li>The dashboard runs at <strong>localhost:5000</strong></li>
             </ul>
@@ -712,7 +728,7 @@
 
         <div class="help-section">
             <h4><span class="help-icon">&#128197;</span> Run on startup</h4>
-            <p>Register Windows Task Scheduler tasks so fileSorter starts on login and sweeps daily:</p>
+            <p>Register a Windows Task Scheduler task so the tray app starts on login with the watcher paused:</p>
             <code class="help-cmd">powershell -ExecutionPolicy Bypass -File setup.ps1</code>
         </div>
 
@@ -908,7 +924,13 @@ function renderProjects() {
     for (const [client, projects] of Object.entries(S.client_projects)) {
         const groupNode = document.createElement('div');
         groupNode.className = 'tree-node tree-group';
+        const priority = (S.client_project_priority || {})[client] || [];
         const projNames = Object.keys(projects);
+        projNames.sort((a, b) => {
+            const ai = priority.indexOf(a);
+            const bi = priority.indexOf(b);
+            return (ai < 0 ? priority.length : ai) - (bi < 0 ? priority.length : bi);
+        });
         const totalKw = projNames.reduce((s, p) => s + (projects[p]||[]).length, 0);
         let badge = projNames.length + ' project' + (projNames.length !== 1 ? 's' : '') + ', ' + totalKw + ' kw';
         let html = '<div class="tree-row" onclick="toggleTreeNode(this)">'
@@ -920,10 +942,11 @@ function renderProjects() {
             const eClient = escapeHtml(client);
             const eProj = escapeHtml(proj);
             html += '<div class="cat-card" data-client="' + eClient + '" data-project="' + eProj + '">'
-                + '<div class="cat-header"><strong>' + eProj + '</strong>'
-                + '<button class="btn btn-sm btn-danger" onclick="removeProject(\'' + eClient + '\',\'' + eProj + '\')">&times;</button></div>'
+                + '<div class="cat-header"><strong>' + eProj + '</strong><span class="project-actions">'
+                + '<button type="button" class="btn btn-sm btn-outline" onclick="startProjectRename(this)">Edit</button>'
+                + '<button type="button" class="btn btn-sm btn-danger" onclick="removeProject(this.closest(\'.cat-card\').dataset.client,this.closest(\'.cat-card\').dataset.project)" aria-label="Delete project">&times;</button></span></div>'
                 + '<div class="tag-list" data-role="proj-kw"></div>'
-                + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addProjectKw(this,\'' + eClient + '\',\'' + eProj + '\')"><button class="btn btn-sm btn-primary" onclick="addProjectKw(this.previousElementSibling,\'' + eClient + '\',\'' + eProj + '\')">Add</button></div>'
+                + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addProjectKw(this)"><button class="btn btn-sm btn-primary" onclick="addProjectKw(this.previousElementSibling)">Add</button></div>'
                 + '</div>';
         });
         html += '</div>';
@@ -937,30 +960,36 @@ function renderProjects() {
     }
 }
 
-function subcatCatOptions(eFull) {
+function subcatCatOptions() {
     let opts = '';
     Object.keys(S.categories).forEach(cat => {
         opts += '<option value="' + escapeHtml(cat) + '">' + escapeHtml(cat) + '</option>';
     });
     return '<select class="subcat-cat-select"><option value="">Link a category…</option>' + opts + '</select>'
-        + '<button class="btn btn-sm btn-primary" onclick="addSubcatCat(this.previousElementSibling,\'' + eFull + '\')">Add</button>';
+        + '<button class="btn btn-sm btn-primary" onclick="addSubcatCat(this.previousElementSibling)">Add</button>';
 }
 
 function subcatCardHtml(full, label, rules) {
     const eFull = escapeHtml(full);
     const eLabel = escapeHtml(label);
     return '<div class="cat-card" data-name="' + eFull + '">'
-        + '<div class="cat-header"><strong>' + eLabel + '</strong>'
-        + '<button class="btn btn-sm btn-danger" onclick="removeSubcat(\'' + eFull + '\')">&times;</button></div>'
+        + '<div class="cat-header"><strong>' + eLabel + '</strong><span class="project-actions">'
+        + '<button type="button" class="btn btn-sm btn-outline" onclick="startSubcatRename(this)" aria-label="Edit sub-category">Edit</button>'
+        + '<button type="button" class="btn btn-sm btn-danger" onclick="removeSubcat(this.closest(\'.cat-card\').dataset.name)" aria-label="Delete sub-category">&times;</button></span></div>'
         + '<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--muted);font-weight:600">Keywords</label>'
         + '<div class="tag-list" data-role="subcat-kw"></div>'
-        + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addSubcatKw(this,\'' + eFull + '\')"><button class="btn btn-sm btn-primary" onclick="addSubcatKw(this.previousElementSibling,\'' + eFull + '\')">Add</button></div></div>'
+        + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addSubcatKw(this)"><button class="btn btn-sm btn-primary" onclick="addSubcatKw(this.previousElementSibling)">Add</button></div></div>'
         + '<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--muted);font-weight:600">Extensions</label>'
         + '<div class="tag-list" data-role="subcat-ext"></div>'
-        + '<div class="add-row"><input type="text" placeholder=".ext" onkeydown="if(event.key===\'Enter\')addSubcatExt(this,\'' + eFull + '\')"><button class="btn btn-sm btn-primary" onclick="addSubcatExt(this.previousElementSibling,\'' + eFull + '\')">Add</button></div></div>'
+        + '<div class="add-row"><input type="text" placeholder=".ext" onkeydown="if(event.key===\'Enter\')addSubcatExt(this)"><button class="btn btn-sm btn-primary" onclick="addSubcatExt(this.previousElementSibling)">Add</button></div></div>'
+        + '<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--muted);font-weight:600">Linked Regex Rules</label>'
+        + '<div class="tag-list" data-role="subcat-regex"></div>'
+        + '<div class="add-row"><select class="subcat-regex-select" aria-label="Select regex rule"></select>'
+        + '<button class="btn btn-sm btn-primary" onclick="addSubcatRegex(this.previousElementSibling)">Add</button></div>'
+        + '<div style="font-size:11px;color:var(--muted)">Keywords take priority; linked patterns are checked before extensions.</div></div>'
         + '<div><label style="font-size:11px;color:var(--muted);font-weight:600">Linked Categories</label>'
         + '<div class="tag-list" data-role="subcat-cat"></div>'
-        + '<div class="add-row">' + subcatCatOptions(eFull) + '</div></div>'
+        + '<div class="add-row">' + subcatCatOptions() + '</div></div>'
         + '</div>';
 }
 
@@ -968,14 +997,32 @@ function populateSubcatTags(container, rules) {
     const kwList = container.querySelector('[data-role="subcat-kw"]');
     const extList = container.querySelector('[data-role="subcat-ext"]');
     const catList = container.querySelector('[data-role="subcat-cat"]');
+    const regexList = container.querySelector('[data-role="subcat-regex"]');
     (rules.keywords || []).forEach(kw => kwList.appendChild(makeTag(kw)));
     (rules.extensions || []).forEach(ext => extList.appendChild(makeTag(ext)));
     (rules.categories || []).forEach(cat => catList.appendChild(makeTag(cat)));
+    (rules.regex_rules || []).forEach(pattern => regexList.appendChild(makeRegexTag(pattern)));
+    updateSubcatRegexOptions(container.querySelector('.subcat-regex-select'));
+}
+
+function makeRegexTag(pattern) {
+    const tag = makeTag(pattern);
+    tag.dataset.pattern = pattern;
+    return tag;
+}
+
+function updateSubcatRegexOptions(select) {
+    const selected = select.value;
+    select.replaceChildren(new Option('Link a regex rule...', ''));
+    Object.keys(S.regex_rules || {}).forEach(pattern => select.add(new Option(pattern, pattern)));
+    select.value = selected;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
 }
 
 function renderSubcats() {
     const c = document.getElementById('subcatContainer');
     c.innerHTML = '';
+    document.getElementById('numberClientFolders').checked = (S.client_folder_order || []).length > 0;
     const groups = {};
     const flat = [];
     for (const [name, rules] of Object.entries(S.client_subcategories)) {
@@ -992,6 +1039,7 @@ function renderSubcats() {
     for (const [parent, children] of Object.entries(groups)) {
         const groupNode = document.createElement('div');
         groupNode.className = 'tree-node tree-group';
+        groupNode.dataset.folder = parent;
         const totalKw = children.reduce((s, ch) => s + (ch.rules.keywords||[]).length, 0);
         const totalExt = children.reduce((s, ch) => s + (ch.rules.extensions||[]).length, 0);
         const totalCat = children.reduce((s, ch) => s + (ch.rules.categories||[]).length, 0);
@@ -1009,14 +1057,120 @@ function renderSubcats() {
         groupNode.querySelectorAll('.cat-card').forEach((card, i) => {
             populateSubcatTags(card, children[i].rules);
         });
+        addFolderOrderingControls(groupNode, groupNode.querySelector('.tree-row'), groupNode.querySelector('.tree-name'));
     }
     for (const item of flat) {
         const wrapper = document.createElement('div');
         wrapper.innerHTML = subcatCardHtml(item.full, item.full, item.rules);
         const card = wrapper.firstChild;
-        c.appendChild(card);
+        const group = Array.from(c.children).find(node => node.dataset.folder === item.full);
+        if (group) {
+            card.querySelector('[aria-label="Edit sub-category"]').remove();
+            group.querySelector('.tree-body').appendChild(card);
+        } else {
+            card.dataset.folder = item.full;
+            c.appendChild(card);
+            addFolderOrderingControls(card, card.querySelector('.cat-header'), card.querySelector('strong'));
+        }
         populateSubcatTags(card, item.rules);
     }
+    const savedOrder = S.client_folder_order || [];
+    const nodes = Array.from(c.children);
+    nodes.sort((a, b) => {
+        const ai = savedOrder.indexOf(a.dataset.folder);
+        const bi = savedOrder.indexOf(b.dataset.folder);
+        return (ai < 0 ? savedOrder.length : ai) - (bi < 0 ? savedOrder.length : bi);
+    });
+    nodes.forEach(node => c.appendChild(node));
+    refreshFolderNumbering();
+}
+
+let draggedClientFolder = null;
+
+function addFolderOrderingControls(node, row, label) {
+    label.classList.add('folder-order-label');
+    const controls = document.createElement('span');
+    controls.className = 'folder-order-controls';
+    if (node.classList.contains('tree-group')) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'btn btn-sm btn-outline';
+        edit.textContent = 'Edit';
+        edit.setAttribute('aria-label', 'Edit client folder');
+        edit.addEventListener('click', event => {
+            event.stopPropagation();
+            startSubcatFolderRename(edit);
+        });
+        controls.appendChild(edit);
+    }
+    const handle = document.createElement('span');
+    handle.className = 'folder-drag-handle';
+    handle.draggable = true;
+    handle.title = 'Drag to reorder client folders';
+    handle.textContent = '⋮⋮';
+    handle.addEventListener('click', event => event.stopPropagation());
+    handle.addEventListener('dragstart', event => {
+        draggedClientFolder = node;
+        node.classList.add('folder-dragging');
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', node.dataset.folder);
+        event.stopPropagation();
+    });
+    handle.addEventListener('dragend', () => {
+        node.classList.remove('folder-dragging');
+        draggedClientFolder = null;
+    });
+    node.addEventListener('dragover', event => {
+        if (draggedClientFolder && draggedClientFolder !== node) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+        }
+    });
+    node.addEventListener('drop', event => {
+        if (!draggedClientFolder || draggedClientFolder === node) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const after = event.clientY > node.getBoundingClientRect().top + node.offsetHeight / 2;
+        node.parentNode.insertBefore(draggedClientFolder, after ? node.nextSibling : node);
+        enableClientFolderNumbering();
+    });
+    controls.appendChild(handle);
+    for (const [direction, text] of [[-1, '↑'], [1, '↓']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm btn-outline';
+        button.textContent = text;
+        button.title = direction < 0 ? 'Move folder up' : 'Move folder down';
+        button.setAttribute('aria-label', button.title);
+        button.addEventListener('click', event => {
+            event.stopPropagation();
+            const sibling = direction < 0 ? node.previousElementSibling : node.nextElementSibling;
+            if (!sibling) return;
+            node.parentNode.insertBefore(node, direction < 0 ? sibling : sibling.nextSibling);
+            enableClientFolderNumbering();
+        });
+        controls.appendChild(button);
+    }
+    row.appendChild(controls);
+}
+
+function enableClientFolderNumbering() {
+    document.getElementById('numberClientFolders').checked = true;
+    refreshFolderNumbering();
+    updateDirtyState();
+}
+
+function refreshFolderNumbering() {
+    const enabled = document.getElementById('numberClientFolders').checked;
+    Array.from(document.getElementById('subcatContainer').children).forEach((node, index) => {
+        const label = node.querySelector('.folder-order-label');
+        if (!label) return;
+        const original = node.dataset.folder;
+        label.textContent = enabled
+            ? String(index + 1).padStart(2, '0') + '. ' + original.replace(/^\d+\.\s+/, '')
+            : original;
+    });
+    updateDirtyState();
 }
 
 function renderIgnoreList() {
@@ -1029,13 +1183,30 @@ function renderRegex() {
     const tbody = document.getElementById('regexBody');
     tbody.innerHTML = '';
     for (const [pattern, folder] of Object.entries(S.regex_rules)) {
-        const safeP = escapeHtml(pattern).replace(/'/g, "\\'");
-        tbody.innerHTML += '<tr><td><code>' + escapeHtml(pattern) + '</code></td><td>' + escapeHtml(folder) + '</td>'
-            + '<td><div class="regex-test-cell">'
-            + '<input type="text" class="regex-test-input" placeholder="filename" data-pattern="' + escapeHtml(pattern).replace(/"/g, '&quot;') + '" oninput="testRegexInput(this)">'
-            + '<span class="regex-test-result"></span>'
-            + '</div></td>'
-            + '<td><button class="btn btn-sm btn-danger" onclick="removeRegex(\'' + safeP + '\')">&times;</button></td></tr>';
+        const row = document.createElement('tr');
+        const patternCell = row.insertCell();
+        const code = document.createElement('code');
+        code.textContent = pattern;
+        patternCell.appendChild(code);
+        row.insertCell().textContent = folder;
+        const testCell = row.insertCell();
+        const test = document.createElement('div');
+        test.className = 'regex-test-cell';
+        const input = document.createElement('input');
+        input.className = 'regex-test-input';
+        input.placeholder = 'filename';
+        input.dataset.pattern = pattern;
+        input.addEventListener('input', () => testRegexInput(input));
+        const result = document.createElement('span');
+        result.className = 'regex-test-result';
+        test.append(input, result);
+        testCell.appendChild(test);
+        const button = document.createElement('button');
+        button.className = 'btn btn-sm btn-danger';
+        button.textContent = '×';
+        button.addEventListener('click', () => removeRegex(pattern));
+        row.insertCell().appendChild(button);
+        tbody.appendChild(row);
     }
 }
 
@@ -1088,14 +1259,25 @@ function collectState() {
         data.client_projects[cl][proj] = kws;
     });
 
-    data.client_subcategories = {};
+    const subcategories = {};
     document.querySelectorAll('#subcatContainer .cat-card[data-name]').forEach(card => {
         const name = card.dataset.name;
         const kws = Array.from(card.querySelectorAll('[data-role="subcat-kw"] .tag')).map(t => t.textContent.replace('×', '').trim());
         const exts = Array.from(card.querySelectorAll('[data-role="subcat-ext"] .tag')).map(t => t.textContent.replace('×', '').trim());
         const cats = Array.from(card.querySelectorAll('[data-role="subcat-cat"] .tag')).map(t => t.textContent.replace('×', '').trim());
-        data.client_subcategories[name] = { keywords: kws, extensions: exts, categories: cats };
+        const regexRules = Array.from(card.querySelectorAll('[data-role="subcat-regex"] .tag')).map(t => t.dataset.pattern);
+        subcategories[name] = { keywords: kws, extensions: exts, categories: cats, regex_rules: regexRules };
     });
+    data.client_subcategories = {};
+    (S.client_subcategory_priority || Object.keys(S.client_subcategories || {})).forEach(name => {
+        if (Object.hasOwn(subcategories, name)) data.client_subcategories[name] = subcategories[name];
+    });
+    Object.keys(subcategories).forEach(name => {
+        if (!Object.hasOwn(data.client_subcategories, name)) data.client_subcategories[name] = subcategories[name];
+    });
+    data.client_folder_order = document.getElementById('numberClientFolders').checked
+        ? Array.from(document.getElementById('subcatContainer').children).map(node => node.dataset.folder)
+        : [];
 
     data.ignore_list = Array.from(document.querySelectorAll('#ignoreList .tag')).map(t => t.textContent.replace('×', '').trim());
 
@@ -1156,17 +1338,21 @@ function addClient() {
 }
 
 function removeClient(name) {
+    if (nameEditInProgress()) return;
+    syncProjectState();
     delete S.clients[name];
     renderClients();
     renderProjects();
 }
 
 function addProject() {
+    if (nameEditInProgress()) return;
     const sel = document.getElementById('newProjectClient');
     const input = document.getElementById('newProjectInput');
     const client = sel.value;
     const name = input.value.trim();
     if (!client || !name) return;
+    syncProjectState();
     if (!S.client_projects) S.client_projects = {};
     if (!S.client_projects[client]) S.client_projects[client] = {};
     if (S.client_projects[client][name]) return;
@@ -1176,6 +1362,8 @@ function addProject() {
 }
 
 function removeProject(client, project) {
+    if (nameEditInProgress()) return;
+    syncProjectState();
     if (S.client_projects && S.client_projects[client]) {
         delete S.client_projects[client][project];
         if (Object.keys(S.client_projects[client]).length === 0) delete S.client_projects[client];
@@ -1183,7 +1371,7 @@ function removeProject(client, project) {
     renderProjects();
 }
 
-function addProjectKw(input, client, project) {
+function addProjectKw(input) {
     const v = input.value.trim();
     if (!v) return;
     const card = input.closest('.cat-card');
@@ -1192,7 +1380,93 @@ function addProjectKw(input, client, project) {
     input.value = '';
 }
 
-function addSubcatKw(input, subcatName) {
+function nameEditInProgress() {
+    if (!document.querySelector('.name-rename-input')) return false;
+    showToast('Save or cancel the name edit first', true);
+    return true;
+}
+
+function syncProjectState() {
+    S.client_projects = collectState().client_projects;
+    S.client_project_priority = Object.fromEntries(
+        Object.entries(S.client_projects).map(([client, projects]) => [client, Object.keys(projects)])
+    );
+}
+
+function startProjectRename(button) {
+    const card = button.closest('.cat-card');
+    startNameEdit(button, card.querySelector('.cat-header strong'), card.dataset.project, 'Project name', name => {
+        const duplicate = Array.from(document.querySelectorAll('#projectContainer .cat-card[data-client][data-project]'))
+            .some(other => other !== card && other.dataset.client === card.dataset.client
+                && other.dataset.project.toLowerCase() === name.toLowerCase());
+        if (duplicate) {
+            showToast('A project with that name already exists for this client', true);
+            return false;
+        }
+        card.dataset.project = name;
+        card.querySelector('.cat-header strong').textContent = name;
+        return true;
+    });
+}
+
+function startNameEdit(button, label, initialName, inputLabel, apply, afterSave) {
+    if (nameEditInProgress()) return;
+    const header = button.closest('.cat-header, .tree-row');
+    const actions = button.parentElement;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'name-rename-input';
+    input.setAttribute('aria-label', inputLabel);
+    input.value = initialName;
+    label.hidden = true;
+    actions.hidden = true;
+    header.insertBefore(input, actions);
+    const editActions = document.createElement('span');
+    editActions.className = 'project-actions';
+    editActions.addEventListener('click', event => event.stopPropagation());
+    input.addEventListener('click', event => event.stopPropagation());
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'btn btn-sm btn-primary';
+    save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn-sm btn-outline';
+    cancel.textContent = 'Cancel';
+    editActions.append(save, cancel);
+    header.appendChild(editActions);
+    const close = () => {
+        input.remove();
+        editActions.remove();
+        label.hidden = false;
+        actions.hidden = false;
+        button.focus();
+        updateDirtyState();
+    };
+    save.addEventListener('click', () => {
+        const name = input.value.trim();
+        if (!name) {
+            showToast('Name cannot be empty', true);
+            input.focus();
+            return;
+        }
+        if (!apply(name)) {
+            input.focus();
+            return;
+        }
+        close();
+        if (afterSave) afterSave();
+    });
+    cancel.addEventListener('click', close);
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); save.click(); }
+        if (event.key === 'Escape') { event.preventDefault(); cancel.click(); }
+    });
+    input.focus();
+    input.select();
+}
+
+function addSubcatKw(input) {
     const v = input.value.trim();
     if (!v) return;
     const card = input.closest('.cat-card');
@@ -1201,7 +1475,7 @@ function addSubcatKw(input, subcatName) {
     input.value = '';
 }
 
-function addSubcatExt(input, subcatName) {
+function addSubcatExt(input) {
     const v = input.value.trim();
     if (!v) return;
     const ext = v.startsWith('.') ? v : '.' + v;
@@ -1211,7 +1485,7 @@ function addSubcatExt(input, subcatName) {
     input.value = '';
 }
 
-function addSubcatCat(select, subcatName) {
+function addSubcatCat(select) {
     const v = select.value;
     if (!v) return;
     const card = select.closest('.cat-card');
@@ -1222,18 +1496,115 @@ function addSubcatCat(select, subcatName) {
     select.value = '';
 }
 
+function addSubcatRegex(select) {
+    const pattern = select.value;
+    if (!pattern) return;
+    const tagList = select.closest('.cat-card').querySelector('[data-role="subcat-regex"]');
+    const existing = Array.from(tagList.querySelectorAll('.tag')).map(tag => tag.dataset.pattern);
+    if (!existing.includes(pattern)) tagList.appendChild(makeRegexTag(pattern));
+    select.value = '';
+}
+
 function addSubcat() {
+    if (nameEditInProgress()) return;
     const input = document.getElementById('newSubcatInput');
     const name = input.value.trim();
     if (!name) return;
-    S.client_subcategories[name] = { keywords: [], extensions: [], categories: [] };
+    const current = collectState();
+    S.client_subcategories = current.client_subcategories;
+    S.client_folder_order = current.client_folder_order;
+    S.client_subcategories[name] = { keywords: [], extensions: [], categories: [], regex_rules: [] };
+    S.client_subcategory_priority = Object.keys(S.client_subcategories);
     renderSubcats();
     input.value = '';
 }
 
 function removeSubcat(name) {
+    if (nameEditInProgress()) return;
+    const current = collectState();
+    S.client_subcategories = current.client_subcategories;
+    S.client_folder_order = current.client_folder_order;
     delete S.client_subcategories[name];
+    S.client_subcategory_priority = Object.keys(S.client_subcategories);
     renderSubcats();
+}
+
+function startSubcatFolderRename(button) {
+    const node = button.closest('.tree-group');
+    const folder = node.dataset.folder;
+    const wasOpen = node.classList.contains('open');
+    let renamedFolder = folder;
+    startNameEdit(button, node.querySelector('.tree-name'), folder, 'Client folder name',
+        name => {
+            if (!renameSubcat(folder, name, true)) return false;
+            renamedFolder = name;
+            return true;
+        },
+        () => rerenderSubcatsAfterRename(renamedFolder, wasOpen));
+}
+
+function startSubcatRename(button) {
+    const card = button.closest('.cat-card');
+    const full = card.dataset.name;
+    const slash = full.indexOf('/');
+    const group = card.closest('.tree-group');
+    const isFolder = slash < 0;
+    const initial = isFolder ? full : full.slice(slash + 1);
+    const wasOpen = group && group.classList.contains('open');
+    let renamedFolder = full.split('/')[0];
+    startNameEdit(button, card.querySelector('.cat-header strong'), initial, 'Sub-category name',
+        name => {
+            const newName = isFolder ? name : full.slice(0, slash + 1) + name;
+            if (!renameSubcat(full, newName, isFolder)) return false;
+            renamedFolder = newName.split('/')[0];
+            return true;
+        },
+        () => rerenderSubcatsAfterRename(renamedFolder, wasOpen));
+}
+
+function rerenderSubcatsAfterRename(folder, wasOpen) {
+    renderSubcats();
+    const node = Array.from(document.getElementById('subcatContainer').children)
+        .find(item => item.dataset.folder === folder);
+    if (wasOpen && node) node.classList.add('open');
+}
+
+function renameSubcat(oldName, newName, isFolder) {
+    const parts = newName.split('/');
+    if ((isFolder && parts.length !== 1) || newName.includes('\\')
+        || parts.some(part => !part.trim() || part === '.' || part === '..')) {
+        showToast('Enter a valid folder name or sub-category path', true);
+        return false;
+    }
+    const current = collectState();
+    if (isFolder && Object.keys(current.client_subcategories).some(name => {
+        const folder = name.split('/')[0];
+        return folder !== oldName && folder.toLowerCase() === newName.toLowerCase();
+    })) {
+        showToast('A client folder with that name already exists', true);
+        return false;
+    }
+    const entries = Object.entries(current.client_subcategories).map(([name, rules]) => {
+        const renamed = isFolder && (name === oldName || name.startsWith(oldName + '/'))
+            ? newName + name.slice(oldName.length)
+            : (!isFolder && name === oldName ? newName : name);
+        return [renamed, rules];
+    });
+    const paths = entries.map(([name]) => name.toLowerCase());
+    if (new Set(paths).size !== paths.length) {
+        showToast('A sub-category with that name already exists', true);
+        return false;
+    }
+    const order = current.client_folder_order.map(folder => isFolder && folder === oldName ? newName : folder);
+    const labels = order.map(folder => folder.replace(/^\d+\.\s+/, '').toLowerCase());
+    if (new Set(labels).size !== labels.length) {
+        showToast('Client folder names must be distinct without their numbers', true);
+        return false;
+    }
+    S.client_subcategories = Object.fromEntries(entries);
+    S.client_subcategory_priority = entries.map(([name]) => name);
+    S.client_folder_order = order;
+    return true;
 }
 
 function addIgnore() {
@@ -1252,14 +1623,22 @@ function addRegex() {
     if (!pattern || !folder) return;
     S.regex_rules[pattern] = folder;
     renderRegex();
+    document.querySelectorAll('.subcat-regex-select').forEach(updateSubcatRegexOptions);
     pi.value = '';
     fi.value = '';
     pi.focus();
 }
 
 function removeRegex(pattern) {
+    const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag'))
+        .some(tag => tag.dataset.pattern === pattern);
+    if (linked) {
+        showToast('Remove this rule from client sub-categories before deleting it', true);
+        return;
+    }
     delete S.regex_rules[pattern];
     renderRegex();
+    document.querySelectorAll('.subcat-regex-select').forEach(updateSubcatRegexOptions);
 }
 
 function testRegexInput(input) {
@@ -1291,6 +1670,7 @@ function testRegexInput(input) {
 // --- Save / Reset ---
 
 async function saveAll() {
+    if (nameEditInProgress()) return;
     const data = collectState();
     const r = await fetch('/api/settings', {
         method: 'POST',
@@ -1305,7 +1685,7 @@ async function saveAll() {
         renderAll();
         showToast('Settings saved');
     } else {
-        showToast('Error saving settings', true);
+        showToast('Error saving settings: ' + (d.error || 'unknown error'), true);
     }
 }
 

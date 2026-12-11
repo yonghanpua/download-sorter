@@ -1,17 +1,27 @@
+import json
+
 import pytest
 
 import config
 import dashboard
 import db
+from sorter import dry_run, sort_file
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    for name in (
+        "DOWNLOADS_FOLDER", "DEBOUNCE_SECONDS", "NOTIFICATIONS_ENABLED", "SWEEP_CRON",
+        "WATCHED_FOLDERS", "CATEGORIES", "CLIENTS", "CLIENT_PROJECTS",
+        "CLIENT_SUBCATEGORIES", "IGNORE_LIST", "REGEX_RULES", "EXTENSION_MAP",
+        "CLIENT_KEYWORD_MAP", "CLIENT_EXTENSION_MAP", "CLIENT_PROJECT_MAP", "CLIENT_FOLDER_ORDER",
+    ):
+        monkeypatch.setattr(config, name, getattr(config, name))
     monkeypatch.setattr(config, "CONFIG_JSON", tmp_path / "missing-config.json")
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "dashboard.db")
     db.init_db()
     config.load_overrides()
-    dashboard.app.config["TESTING"] = True
+    monkeypatch.setitem(dashboard.app.config, "TESTING", True)
     return dashboard.app.test_client()
 
 
@@ -60,3 +70,190 @@ def test_switching_to_invalid_profile_preserves_current_settings(client):
 
     assert response.status_code == 400
     assert db.get_setting("notifications_enabled") is False
+
+
+def test_linked_regex_routes_client_and_survives_reload_and_export(client, tmp_path):
+    pattern = r"(?i)^P\d{2}[A-Z]{3}\d+_SG-[a-z]\.(docx|xlsx|pdf)$"
+    subcategory = "01. Commercial/Proposals"
+    settings = {
+        "clients": {"CCC - COKE": ["CCC"]},
+        "regex_rules": {pattern: "Other"},
+        "client_subcategories": {
+            subcategory: {"keywords": ["proposal"], "regex_rules": [pattern]},
+            "01. Commercial/Invoices": {"keywords": ["invoice"], "extensions": [".xlsx"]},
+        },
+    }
+
+    response = client.post("/api/settings", json=settings)
+    assert response.status_code == 200
+    config.load_overrides()
+    assert client.get("/api/settings").get_json()["client_subcategories"][subcategory]["regex_rules"] == [pattern]
+
+    exported = tmp_path / "export.json"
+    config.export_json_config(exported)
+    assert json.loads(exported.read_text(encoding="utf-8"))["client_subcategories"][subcategory]["regex_rules"] == [pattern]
+    for filename in ("P26CCC17_SG-a.docx", "P26CCC17_SG-a.xlsx", "P26CCC28_SG-b.pdf"):
+        preview = client.post("/api/test-sort", json={"filename": filename}).get_json()
+        assert preview["destination"] == "CCC - COKE\\01. Commercial/Proposals"
+        assert "regex" in str(preview["steps"]).lower()
+        assert dry_run(filename)["dest"] == "CCC - COKE/01. Commercial/Proposals"
+
+    filename = "P26CCC17_SG-a.xlsx"
+    source = tmp_path / filename
+    source.write_text("proposal")
+    assert sort_file(source, tmp_path) == tmp_path / "CCC - COKE" / "01. Commercial" / "Proposals" / filename
+    assert dry_run(filename, {"regex_rules": False})["dest"] == "CCC - COKE/01. Commercial/Invoices"
+    assert dry_run("P26CCC17_invoice.xlsx")["dest"] == "CCC - COKE/01. Commercial/Invoices"
+
+
+def test_client_keyword_has_priority_over_linked_regex(client):
+    response = client.post("/api/settings", json={
+        "clients": {"Client": ["CCC"]},
+        "regex_rules": {"(?i)invoice": "Other"},
+        "client_subcategories": {
+            "Proposals": {"regex_rules": ["(?i)invoice"]},
+            "Invoices": {"keywords": ["invoice"]},
+        },
+    })
+    assert response.status_code == 200
+    preview = client.post("/api/test-sort", json={"filename": "CCC_invoice.pdf"}).get_json()
+    assert preview["destination"] == "Client\\Invoices"
+
+
+def test_settings_api_rejects_missing_linked_regex(client):
+    response = client.post("/api/settings", json={
+        "client_subcategories": {"Proposals": {"regex_rules": ["missing"]}},
+        "regex_rules": {},
+    })
+    assert response.status_code == 400
+    assert db.get_setting("client_subcategories") is None
+
+
+def test_settings_api_rejects_deleting_linked_regex(client):
+    settings = {
+        "client_subcategories": {"Proposals": {"regex_rules": ["proposal"]}},
+        "regex_rules": {"proposal": "Other"},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    response = client.post("/api/settings", json={"regex_rules": {}})
+    assert response.status_code == 400
+    assert db.get_setting("regex_rules") == settings["regex_rules"]
+
+
+def test_reset_rejects_removing_linked_regex(client):
+    settings = {
+        "client_subcategories": {"Proposals": {"regex_rules": ["proposal"]}},
+        "regex_rules": {"proposal": "Other"},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    response = client.post("/api/settings/reset", json={"key": "regex_rules"})
+    assert response.status_code == 400
+    assert db.get_setting("regex_rules") == settings["regex_rules"]
+
+
+def test_profile_switch_rejects_missing_linked_regex(client):
+    db.save_setting("notifications_enabled", False)
+    db.save_profile("Bad link", {
+        "client_subcategories": {"Proposals": {"regex_rules": ["missing"]}},
+        "regex_rules": {},
+    })
+    response = client.post("/api/profiles/switch", json={"name": "Bad link"})
+    assert response.status_code == 400
+    assert db.get_setting("notifications_enabled") is False
+
+
+def test_client_folder_order_numbers_destinations_without_renaming_existing_files(client, tmp_path):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "client_subcategories": {
+            "01. Commercial/Proposals": {"keywords": ["proposal"]},
+            "02. Design/Drawings": {"keywords": ["drawing"]},
+        },
+        "client_folder_order": ["02. Design", "01. Commercial"],
+    }
+    old_dir = tmp_path / "Client" / "01. Commercial" / "Proposals"
+    old_dir.mkdir(parents=True)
+    (old_dir / "old.txt").write_text("existing")
+
+    assert client.post("/api/settings", json=settings).status_code == 200
+    config.load_overrides()
+    assert client.get("/api/settings").get_json()["client_folder_order"] == settings["client_folder_order"]
+    filename = "CCC_proposal.pdf"
+    assert dry_run(filename)["dest"] == "Client/02. Commercial/Proposals"
+    preview = client.post("/api/test-sort", json={"filename": filename}).get_json()
+    assert preview["destination"] == "Client\\02. Commercial/Proposals"
+    assert "02. Commercial/Proposals" in str(preview["steps"])
+    exported = tmp_path / "export.json"
+    config.export_json_config(exported)
+    assert json.loads(exported.read_text(encoding="utf-8"))["client_folder_order"] == settings["client_folder_order"]
+    source = tmp_path / filename
+    source.write_text("new")
+    assert sort_file(source, tmp_path) == tmp_path / "Client" / "02. Commercial" / "Proposals" / filename
+    assert (old_dir / "old.txt").read_text() == "existing"
+
+
+def test_client_folder_order_rejects_duplicate_numberless_names(client):
+    response = client.post("/api/settings", json={
+        "client_subcategories": {
+            "01. Commercial/Proposals": {},
+            "02. Commercial/Invoices": {},
+        },
+        "client_folder_order": ["01. Commercial", "02. Commercial"],
+    })
+    assert response.status_code == 400
+
+
+def test_client_folder_order_rejects_incomplete_order(client):
+    response = client.post("/api/settings", json={
+        "client_subcategories": {"Commercial/Proposals": {}, "Design/Drawings": {}},
+        "client_folder_order": ["Commercial"],
+    })
+    assert response.status_code == 400
+    assert db.get_setting("client_folder_order") is None
+
+
+def test_client_folder_order_preserves_matching_priority_and_can_be_disabled(client):
+    settings = {
+        "clients": {"Client": ["CCC"]},
+        "client_subcategories": {
+            "Alpha/First": {"keywords": ["shared"]},
+            "Zeta/Second": {"keywords": ["shared"]},
+        },
+        "client_folder_order": ["Alpha", "Zeta"],
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert dry_run("CCC_shared.pdf")["dest"] == "Client/02. Zeta/Second"
+    assert client.post("/api/settings", json={"client_folder_order": ["Zeta", "Alpha"]}).status_code == 200
+    assert dry_run("CCC_shared.pdf")["dest"] == "Client/01. Zeta/Second"
+    assert client.post("/api/settings", json={"client_folder_order": []}).status_code == 200
+    assert dry_run("CCC_shared.pdf")["dest"] == "Client/Zeta/Second"
+
+
+def test_settings_api_exposes_original_subcategory_priority(client):
+    settings = {
+        "client_subcategories": {"Zeta/Second": {}, "Alpha/First": {}},
+    }
+    response = client.post("/api/settings", data=json.dumps(settings), content_type="application/json")
+    assert response.status_code == 200
+    assert client.get("/api/settings").get_json()["client_subcategory_priority"] == ["Zeta/Second", "Alpha/First"]
+
+
+def test_settings_api_exposes_original_project_priority(client):
+    settings = {"client_projects": {"Client": {"Zeta": ["z"], "Alpha": ["a"]}}}
+    response = client.post("/api/settings", data=json.dumps(settings), content_type="application/json")
+    assert response.status_code == 200
+    assert client.get("/api/settings").get_json()["client_project_priority"] == {"Client": ["Zeta", "Alpha"]}
+
+
+def test_client_folder_order_switches_with_profiles_and_resets(client):
+    settings = {
+        "client_subcategories": {"Commercial/Proposals": {}, "Design/Drawings": {}},
+        "client_folder_order": ["Design", "Commercial"],
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    assert client.post("/api/profiles/create", json={"name": "Numbered"}).status_code == 200
+    assert client.post("/api/settings", json={"client_folder_order": []}).status_code == 200
+    assert client.post("/api/profiles/switch", json={"name": "Numbered"}).status_code == 200
+    assert config.CLIENT_FOLDER_ORDER == ["Design", "Commercial"]
+    assert client.post("/api/settings/reset", json={"key": "client_folder_order"}).status_code == 200
+    assert config.CLIENT_FOLDER_ORDER == []

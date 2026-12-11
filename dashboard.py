@@ -14,7 +14,7 @@ import db
 from main import DailyLogHandler
 from sorter import (sweep, undo, undo_selected, find_duplicates,
                      is_temp_file, is_ignored, get_client, get_regex_category,
-                     get_category)
+                     get_category, match_client_subcategory, client_subcategory_destination)
 
 LOG_DIR = Path(__file__).parent / "logs"
 log = logging.getLogger("fileSorter")
@@ -336,11 +336,17 @@ def api_get_settings():
         "categories": {k: sorted(v) for k, v in config.CATEGORIES.items()},
         "clients": config.CLIENTS,
         "client_projects": config.CLIENT_PROJECTS,
+        "client_project_priority": {
+            client: list(projects) for client, projects in config.CLIENT_PROJECTS.items()
+        },
+        "client_folder_order": config.CLIENT_FOLDER_ORDER,
+        "client_subcategory_priority": list(config.CLIENT_SUBCATEGORIES),
         "client_subcategories": {
             k: {
                 "keywords": v["keywords"],
                 "extensions": sorted(v.get("extensions", set())),
                 "categories": list(v.get("categories", [])),
+                "regex_rules": list(v.get("regex_rules", [])),
             }
             for k, v in config.CLIENT_SUBCATEGORIES.items()
         },
@@ -368,7 +374,18 @@ def api_save_settings():
     error = _validate_settings(data)
     if error:
         return jsonify({"ok": False, "error": error}), 400
-    setting_keys = ("categories", "clients", "client_projects",
+    try:
+        config.validate_regex_references(
+            data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
+            data.get("regex_rules", config.REGEX_RULES),
+        )
+        config.validate_client_folder_order(
+            data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
+            data.get("client_folder_order", config.CLIENT_FOLDER_ORDER),
+        )
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
                     "notifications_enabled", "sweep_cron", "watched_folders")
@@ -419,13 +436,14 @@ def api_switch_profile():
         return jsonify({"ok": False, "error": "Profile not found"}), 404
     try:
         config.validate_overrides(target)
+        config.validate_layered_regex_references(target)
     except ValueError as e:
         return jsonify({"ok": False, "error": f"Profile settings are invalid: {e}"}), 400
     active = db.get_setting("active_profile") or "Default"
     current_settings = db.get_all_settings()
     current_settings.pop("active_profile", None)
     db.save_profile(active, current_settings)
-    setting_keys = ("categories", "clients", "client_projects",
+    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
                     "notifications_enabled", "sweep_cron", "watched_folders")
@@ -480,13 +498,21 @@ def api_reset_settings():
     key = data.get("key")
     if key is not None and not isinstance(key, str):
         return jsonify({"ok": False, "error": "key must be a string"}), 400
+    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+                    "client_subcategories", "ignore_list", "regex_rules",
+                    "downloads_folder", "debounce_seconds",
+                    "notifications_enabled", "sweep_cron", "watched_folders")
+    remaining = db.get_all_settings()
+    for setting in (key,) if key else setting_keys:
+        remaining.pop(setting, None)
+    try:
+        config.validate_layered_regex_references(remaining)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     if key:
         db.delete_setting(key)
     else:
-        for k in ("categories", "clients", "client_projects",
-                   "client_subcategories", "ignore_list", "regex_rules",
-                   "downloads_folder", "debounce_seconds",
-                   "notifications_enabled", "sweep_cron", "watched_folders"):
+        for k in setting_keys:
             db.delete_setting(k)
     config.load_overrides()
     return jsonify({"ok": True})
@@ -539,8 +565,6 @@ def api_test_sort():
     if client:
         project = None
         project_reason = ""
-        subcat = None
-        subcat_reason = ""
         name_lower = path.stem.lower()
         proj_map = config.CLIENT_PROJECT_MAP.get(client, {})
         for kw, proj in proj_map.items():
@@ -548,17 +572,12 @@ def api_test_sort():
                 project = proj
                 project_reason = f"keyword '{kw}'"
                 break
-        for keyword, sc in config.CLIENT_KEYWORD_MAP.items():
-            if keyword in name_lower:
-                subcat = sc
-                subcat_reason = f"keyword '{keyword}'"
-                break
+        subcat, match_type, match_value = match_client_subcategory(path)
+        subcat_reason = f"{match_type} '{match_value}'" if subcat else ""
         linked_cat = None
-        if not subcat:
+        if match_type == "extension":
             ext_lower = path.suffix.lower()
-            subcat = config.CLIENT_EXTENSION_MAP.get(ext_lower)
             if subcat:
-                subcat_reason = f"extension '{path.suffix}'"
                 rules = config.CLIENT_SUBCATEGORIES.get(subcat, {})
                 if ext_lower not in rules.get("extensions", set()):
                     for cat_ref in rules.get("categories", []):
@@ -569,13 +588,13 @@ def api_test_sort():
         if project:
             parts.append(project)
         if subcat:
-            parts.append(subcat)
+            parts.append(client_subcategory_destination(subcat))
         dest = "\\".join(parts)
         detail = f"Client '{client}'"
         if project:
             detail += f" → project '{project}' (matched by {project_reason})"
         if subcat:
-            detail += f" → {subcat} (matched by {subcat_reason})"
+            detail += f" → {client_subcategory_destination(subcat)} (matched by {subcat_reason})"
         elif not project:
             detail += " → client root (no project or sub-category match)"
         steps.append({"step": 4, "name": "Client Match", "matched": True,
