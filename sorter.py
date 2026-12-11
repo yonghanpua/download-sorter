@@ -70,6 +70,31 @@ def get_client_project(path: Path, client: str) -> str | None:
     return None
 
 
+def resolve_client_project(path: Path, use_regex: bool = True) -> tuple[str | None, str | None, str | None, str | None]:
+    client = get_client(path)
+    project = get_client_project(path, client) if client else None
+    matches: dict[tuple[str, str], str] = {}
+    if use_regex:
+        for rule_client, projects in config.CLIENT_PROJECT_REGEX.items():
+            for rule_project, patterns in projects.items():
+                for pattern in patterns:
+                    if re.search(pattern, path.name):
+                        matches.setdefault((rule_client, rule_project), pattern)
+    if len(matches) > 1:
+        targets = ", ".join(f"{cl}/{proj}" for cl, proj in matches)
+        return None, None, None, f"Ambiguous project regex matches: {targets}"
+    if matches:
+        (rule_client, rule_project), pattern = next(iter(matches.items()))
+        if client and (client != rule_client or (project and project != rule_project)):
+            return None, None, None, f"Project regex conflicts with client/project keyword: {rule_client}/{rule_project}"
+        return rule_client, rule_project, f"regex '{pattern}'", None
+    if client and project:
+        for keyword, target in config.CLIENT_PROJECT_MAP[client].items():
+            if target == project and keyword in path.stem.lower():
+                return client, project, f"keyword '{keyword}'", None
+    return client, project, None, None
+
+
 def match_client_subcategory(path: Path, use_regex: bool = True) -> tuple[str | None, str | None, str | None]:
     name_lower = path.stem.lower()
     for keyword, subcategory in config.CLIENT_KEYWORD_MAP.items():
@@ -226,13 +251,12 @@ def dry_run(filename: str, rules: dict = None) -> dict | None:
     if rules.get("ignore_list", True) and is_ignored(path):
         return {"skipped": True, "reason": "Ignore list"}
 
-    if rules.get("client_match", True):
-        client = get_client(path)
-    else:
-        client = None
+    client, project, _, error = (resolve_client_project(path, rules.get("regex_rules", True))
+                                  if rules.get("client_match", True) else (None, None, None, None))
+    if error:
+        return {"skipped": True, "reason": error}
 
     if client:
-        project = get_client_project(path, client)
         subcategory = get_client_subcategory(path, rules.get("regex_rules", True))
         dest_parts = [client]
         if project:
@@ -277,13 +301,13 @@ def sort_file(path: Path, base: Path = None, rules: dict = None) -> Path | None:
         log.debug("Skipped %s: file is open by another process", path.name)
         return None
 
-    if rules.get("client_match", True):
-        client = get_client(path)
-    else:
-        client = None
+    client, project, _, error = (resolve_client_project(path, rules.get("regex_rules", True))
+                                  if rules.get("client_match", True) else (None, None, None, None))
+    if error:
+        log.warning("Skipped %s: %s", path.name, error)
+        return None
     rule = ""
     if client:
-        project = get_client_project(path, client)
         subcategory = get_client_subcategory(path, rules.get("regex_rules", True))
         client_dir = base / client
         if project:

@@ -64,6 +64,10 @@
 .subcat-children { margin-left: 16px; }
 .subcat-node > .tree-body { padding: 6px 8px 8px; }
 .subcat-node > .tree-body > .cat-card { margin: 0 0 8px; }
+.subcat-add-form { display: flex; gap: 6px; margin: 0 0 8px; }
+.subcat-add-input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--bg); color: var(--text); font-size: 13px; }
+.subcat-actions { display: inline-flex; gap: 4px; flex-shrink: 0; }
 .subcat-node > .tree-row .tree-name { min-width: 0; overflow-wrap: anywhere; }
 button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; }
 .tree-chevron {
@@ -569,7 +573,7 @@ button.tree-chevron { border: 0; background: none; padding: 0; cursor: pointer; 
     <div class="section-header">
         <h3><span class="step-badge match">5</span>Client Projects</h3>
     </div>
-    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Optional — files matching a project keyword are sorted into a project subfolder within the client folder. Editing a project name affects future destinations only; existing folders are not renamed.</p>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Project keywords match after a client keyword. Linked project regex rules can identify both the client and project without keywords. Conflicting matches are skipped. Regex rules still route non-client files to their configured folders. Editing a project name affects future destinations only; existing folders are not renamed.</p>
     <div id="projectContainer"></div>
     <div class="add-row" style="margin-top:10px">
         <select id="newProjectClient" style="max-width:180px"></select>
@@ -786,6 +790,8 @@ function snapshotClean() {
 
 function isDirty() {
     try {
+        const newFolder = document.querySelector('.subcat-add-input');
+        if (newFolder && newFolder.value) return true;
         const row = document.querySelector('#regexBody .regex-edit-input')?.closest('tr');
         if (row && (row.querySelector('[aria-label="Regex pattern"]').value !== row.dataset.pattern
             || row.querySelector('[aria-label="Regex destination folder"]').value !== row.dataset.folder)) return true;
@@ -967,6 +973,10 @@ function renderProjects() {
                 + '<button type="button" class="btn btn-sm btn-danger" onclick="removeProject(this.closest(\'.cat-card\').dataset.client,this.closest(\'.cat-card\').dataset.project)" aria-label="Delete project">&times;</button></span></div>'
                 + '<div class="tag-list" data-role="proj-kw"></div>'
                 + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addProjectKw(this)"><button class="btn btn-sm btn-primary" onclick="addProjectKw(this.previousElementSibling)">Add</button></div>'
+                + '<div style="font-size:11px;color:var(--muted);margin-top:8px">Linked project regex rules</div>'
+                + '<div class="tag-list" data-role="project-regex"></div>'
+                + '<div class="add-row"><select class="project-regex-select" aria-label="Select project regex rule"></select>'
+                + '<button type="button" class="btn btn-sm btn-primary" onclick="addProjectRegex(this.previousElementSibling)">Add</button></div>'
                 + '</div>';
         });
         html += '</div>';
@@ -976,6 +986,9 @@ function renderProjects() {
             const proj = card.dataset.project;
             const kwList = card.querySelector('[data-role="proj-kw"]');
             (projects[proj] || []).forEach(kw => kwList.appendChild(makeTag(kw)));
+            ((S.client_project_regex || {})[client]?.[proj] || []).forEach(pattern =>
+                card.querySelector('[data-role="project-regex"]').appendChild(makeRegexTag(pattern)));
+            updateSubcatRegexOptions(card.querySelector('.project-regex-select'));
         });
     }
 }
@@ -994,7 +1007,7 @@ function subcatCardHtml(full) {
     return '<div class="cat-card" data-name="' + eFull + '">'
         + '<div class="cat-header"><strong>Rules</strong><span class="project-actions">'
         + '<button type="button" class="btn btn-sm btn-outline" onclick="startSubcatRename(this)" aria-label="Edit sub-category">Edit</button>'
-        + '<button type="button" class="btn btn-sm btn-danger" onclick="removeSubcat(this.closest(\'.cat-card\').dataset.name)" aria-label="Delete sub-category">&times;</button></span></div>'
+        + '<button type="button" class="btn btn-sm btn-danger" onclick="removeSubcat(this.closest(\'.cat-card\').dataset.name)" aria-label="Delete sub-category" title="Delete rules; sub-folders remain">Delete</button></span></div>'
         + '<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--muted);font-weight:600">Keywords</label>'
         + '<div class="tag-list" data-role="subcat-kw"></div>'
         + '<div class="add-row"><input type="text" placeholder="keyword" onkeydown="if(event.key===\'Enter\')addSubcatKw(this)"><button class="btn btn-sm btn-primary" onclick="addSubcatKw(this.previousElementSibling)">Add</button></div></div>'
@@ -1040,12 +1053,76 @@ function updateSubcatRegexOptions(select) {
 
 const expandedSubcatFolders = new Set();
 
+function makeSubcatNode(path, name, root) {
+    const node = document.createElement('div');
+    node.className = 'tree-node subcat-node' + (root ? ' tree-group' : '');
+    node.dataset.folder = name;
+    node.dataset.path = path;
+    node.classList.toggle('open', expandedSubcatFolders.has(path));
+    const row = document.createElement('div');
+    row.className = 'tree-row';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'tree-chevron';
+    toggle.textContent = '▶';
+    toggle.setAttribute('aria-label', 'Expand ' + path);
+    toggle.setAttribute('aria-expanded', String(node.classList.contains('open')));
+    row.addEventListener('click', () => {
+        const open = node.classList.toggle('open');
+        if (open) expandedSubcatFolders.add(path);
+        else expandedSubcatFolders.delete(path);
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + path);
+    });
+    if (node.classList.contains('open')) toggle.setAttribute('aria-label', 'Collapse ' + path);
+    row.appendChild(toggle);
+    const label = document.createElement('span');
+    label.className = 'tree-name folder-order-label';
+    label.textContent = name;
+    row.appendChild(label);
+    const actions = document.createElement('span');
+    actions.className = 'subcat-actions';
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'btn btn-sm btn-outline';
+    add.textContent = 'Add';
+    add.setAttribute('aria-label', 'Add sub-folder');
+    add.title = 'Add a sub-folder';
+    add.addEventListener('click', event => {
+        event.stopPropagation();
+        startAddSubcat(node);
+    });
+    actions.appendChild(add);
+    row.appendChild(actions);
+    addFolderOrderingControls(node, row, root);
+    node.appendChild(row);
+
+    const body = document.createElement('div');
+    body.className = 'tree-body';
+    if (Object.hasOwn(S.client_subcategories, path)) {
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = subcatCardHtml(path);
+        const card = wrapper.firstElementChild;
+        if (root) card.querySelector('[aria-label="Edit sub-category"]').remove();
+        populateSubcatTags(card, S.client_subcategories[path]);
+        body.appendChild(card);
+    }
+    const children = document.createElement('div');
+    children.className = 'subcat-children';
+    children.dataset.parent = path;
+    (S.client_nested_folder_order[path] || []).forEach(child =>
+        children.appendChild(makeSubcatNode(path + '/' + child, child, false)));
+    body.appendChild(children);
+    node.appendChild(body);
+    return node;
+}
+
 function renderSubcats() {
     const container = document.getElementById('subcatContainer');
     container.replaceChildren();
     document.getElementById('numberClientFolders').checked = (S.client_folder_order || []).length > 0;
     document.getElementById('clientFolderDepth').value = S.client_folder_depth === undefined ? 1 : S.client_folder_depth;
-    const nested = S.client_nested_folder_order = reconcileNestedFolderOrder(S.client_subcategories, S.client_nested_folder_order || {});
+    S.client_nested_folder_order = reconcileNestedFolderOrder(S.client_subcategories, S.client_nested_folder_order || {});
     const paths = (S.client_subcategory_priority || []).filter(path => Object.hasOwn(S.client_subcategories, path));
     Object.keys(S.client_subcategories).forEach(path => { if (!paths.includes(path)) paths.push(path); });
     const roots = [...new Set(paths.map(path => path.split('/')[0]))];
@@ -1056,56 +1133,7 @@ function renderSubcats() {
         return (ai < 0 ? savedOrder.length : ai) - (bi < 0 ? savedOrder.length : bi);
     });
 
-    function makeNode(path, name, root) {
-        const node = document.createElement('div');
-        node.className = 'tree-node subcat-node' + (root ? ' tree-group' : '');
-        node.dataset.folder = name;
-        node.dataset.path = path;
-        node.classList.toggle('open', expandedSubcatFolders.has(path));
-        const row = document.createElement('div');
-        row.className = 'tree-row';
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'tree-chevron';
-        toggle.textContent = '▶';
-        toggle.setAttribute('aria-label', 'Expand ' + path);
-        toggle.setAttribute('aria-expanded', String(node.classList.contains('open')));
-        row.addEventListener('click', () => {
-            const open = node.classList.toggle('open');
-            if (open) expandedSubcatFolders.add(path);
-            else expandedSubcatFolders.delete(path);
-            toggle.setAttribute('aria-expanded', String(open));
-            toggle.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + path);
-        });
-        if (node.classList.contains('open')) toggle.setAttribute('aria-label', 'Collapse ' + path);
-        row.appendChild(toggle);
-        const label = document.createElement('span');
-        label.className = 'tree-name folder-order-label';
-        label.textContent = name;
-        row.appendChild(label);
-        addFolderOrderingControls(node, row, root);
-        node.appendChild(row);
-
-        const body = document.createElement('div');
-        body.className = 'tree-body';
-        if (Object.hasOwn(S.client_subcategories, path)) {
-            const wrapper = document.createElement('div');
-            wrapper.innerHTML = subcatCardHtml(path);
-            const card = wrapper.firstElementChild;
-            if (root) card.querySelector('[aria-label="Edit sub-category"]').remove();
-            populateSubcatTags(card, S.client_subcategories[path]);
-            body.appendChild(card);
-        }
-        const children = document.createElement('div');
-        children.className = 'subcat-children';
-        children.dataset.parent = path;
-        (nested[path] || []).forEach(child => children.appendChild(makeNode(path + '/' + child, child, false)));
-        body.appendChild(children);
-        node.appendChild(body);
-        return node;
-    }
-
-    roots.forEach(root => container.appendChild(makeNode(root, root, true)));
+    roots.forEach(root => container.appendChild(makeSubcatNode(root, root, true)));
     refreshFolderNumbering();
 }
 
@@ -1342,11 +1370,11 @@ function startRegexEdit(row) {
         S.regex_rules = Object.fromEntries(S.regex_rule_priority.map(item =>
             [item, item === pattern ? folder : S.regex_rules[item]]));
         if (pattern !== oldPattern) {
-            document.querySelectorAll('[data-role="subcat-regex"] .tag').forEach(tag => {
+            document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag').forEach(tag => {
                 if (tag.dataset.pattern === oldPattern) tag.replaceWith(makeRegexTag(pattern));
             });
         }
-        document.querySelectorAll('.subcat-regex-select').forEach(select => {
+        document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(select => {
             const selected = select.value;
             updateSubcatRegexOptions(select);
             if (selected === oldPattern) select.value = pattern;
@@ -1403,12 +1431,18 @@ function collectState() {
     });
 
     data.client_projects = {};
+    data.client_project_regex = {};
     document.querySelectorAll('#projectContainer .cat-card[data-client][data-project]').forEach(card => {
         const cl = card.dataset.client;
         const proj = card.dataset.project;
         const kws = Array.from(card.querySelectorAll('[data-role="proj-kw"] .tag')).map(t => t.textContent.replace('×', '').trim());
         if (!data.client_projects[cl]) data.client_projects[cl] = {};
         data.client_projects[cl][proj] = kws;
+        const patterns = Array.from(card.querySelectorAll('[data-role="project-regex"] .tag')).map(t => t.dataset.pattern);
+        if (patterns.length) {
+            if (!data.client_project_regex[cl]) data.client_project_regex[cl] = {};
+            data.client_project_regex[cl][proj] = patterns;
+        }
     });
 
     const subcategories = {};
@@ -1492,6 +1526,7 @@ function removeClient(name) {
     if (nameEditInProgress()) return;
     syncProjectState();
     delete S.clients[name];
+    delete S.client_project_regex[name];
     renderClients();
     renderProjects();
 }
@@ -1519,6 +1554,10 @@ function removeProject(client, project) {
         delete S.client_projects[client][project];
         if (Object.keys(S.client_projects[client]).length === 0) delete S.client_projects[client];
     }
+    if (S.client_project_regex[client]) {
+        delete S.client_project_regex[client][project];
+        if (!Object.keys(S.client_project_regex[client]).length) delete S.client_project_regex[client];
+    }
     renderProjects();
 }
 
@@ -1531,14 +1570,26 @@ function addProjectKw(input) {
     input.value = '';
 }
 
+function addProjectRegex(select) {
+    const pattern = select.value;
+    if (!pattern) return;
+    const tags = select.closest('.cat-card').querySelector('[data-role="project-regex"]');
+    if (!Array.from(tags.children).some(tag => tag.dataset.pattern === pattern)) {
+        tags.appendChild(makeRegexTag(pattern));
+    }
+    select.value = '';
+}
+
 function nameEditInProgress() {
-    if (!document.querySelector('.name-rename-input, .regex-edit-input')) return false;
+    if (!document.querySelector('.name-rename-input, .regex-edit-input, .subcat-add-input')) return false;
     showToast('Save or cancel the current edit first', true);
     return true;
 }
 
 function syncProjectState() {
-    S.client_projects = collectState().client_projects;
+    const current = collectState();
+    S.client_projects = current.client_projects;
+    S.client_project_regex = current.client_project_regex;
     S.client_project_priority = Object.fromEntries(
         Object.entries(S.client_projects).map(([client, projects]) => [client, Object.keys(projects)])
     );
@@ -1654,6 +1705,80 @@ function addSubcatRegex(select) {
     const existing = Array.from(tagList.querySelectorAll('.tag')).map(tag => tag.dataset.pattern);
     if (!existing.includes(pattern)) tagList.appendChild(makeRegexTag(pattern));
     select.value = '';
+}
+
+function startAddSubcat(node) {
+    if (nameEditInProgress()) return;
+    const row = node.firstElementChild;
+    if (!node.classList.contains('open')) row.querySelector('.tree-chevron').click();
+    const body = node.querySelector(':scope > .tree-body');
+    const list = body.querySelector(':scope > .subcat-children');
+    const form = document.createElement('form');
+    form.className = 'subcat-add-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'subcat-add-input';
+    input.placeholder = 'Sub-folder name';
+    input.setAttribute('aria-label', 'New sub-folder name');
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'btn btn-sm btn-primary';
+    add.textContent = 'Add';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn-sm btn-outline';
+    cancel.textContent = 'Cancel';
+    const close = () => {
+        form.remove();
+        row.querySelector('[aria-label="Add sub-folder"]').focus();
+        updateDirtyState();
+    };
+    cancel.addEventListener('click', close);
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { event.preventDefault(); close(); }
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const name = input.value.trim();
+        if (!name || /[<>:"\/\\|?*\x00-\x1f]/.test(name) || name.endsWith('.')
+            || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) {
+            showToast('Enter a valid Windows sub-folder name', true);
+            input.focus();
+            return;
+        }
+        const siblings = Array.from(list.children).map(child => child.dataset.folder);
+        if (siblings.some(sibling => sibling.toLowerCase() === name.toLowerCase())) {
+            showToast('A sub-folder with that name already exists', true);
+            input.focus();
+            return;
+        }
+        const numbered = document.getElementById('numberClientFolders').checked
+            && node.dataset.path.split('/').length < Number(document.getElementById('clientFolderDepth').value);
+        const label = name.replace(/^\d+\.\s+/, '').toLowerCase();
+        if (numbered && (!label.trim() || siblings.some(sibling =>
+            sibling.replace(/^\d+\.\s+/, '').toLowerCase() === label))) {
+            showToast('Sub-folder names must be distinct without their numbers', true);
+            input.focus();
+            return;
+        }
+        const current = collectState();
+        const path = node.dataset.path + '/' + name;
+        S.client_subcategories = current.client_subcategories;
+        S.client_folder_order = current.client_folder_order;
+        S.client_folder_depth = current.client_folder_depth;
+        S.client_subcategories[path] = { keywords: [], extensions: [], categories: [], regex_rules: [] };
+        S.client_subcategory_priority = Object.keys(S.client_subcategories);
+        S.client_nested_folder_order = reconcileNestedFolderOrder(S.client_subcategories, current.client_nested_folder_order);
+        expandedSubcatFolders.add(path);
+        const child = makeSubcatNode(path, name, false);
+        list.appendChild(child);
+        form.remove();
+        refreshFolderNumbering();
+        child.querySelector('[data-role="subcat-kw"]').nextElementSibling.querySelector('input').focus();
+    });
+    form.append(input, add, cancel);
+    body.insertBefore(form, body.firstChild);
+    input.focus();
 }
 
 function addSubcat() {
@@ -1807,7 +1932,7 @@ function addRegex() {
     if (!pattern || !folder) return;
     S.regex_rules[pattern] = folder;
     renderRegex();
-    document.querySelectorAll('.subcat-regex-select').forEach(updateSubcatRegexOptions);
+    document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(updateSubcatRegexOptions);
     pi.value = '';
     fi.value = '';
     pi.focus();
@@ -1815,15 +1940,15 @@ function addRegex() {
 
 function removeRegex(pattern) {
     if (nameEditInProgress()) return;
-    const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag'))
+    const linked = Array.from(document.querySelectorAll('[data-role="subcat-regex"] .tag, [data-role="project-regex"] .tag'))
         .some(tag => tag.dataset.pattern === pattern);
     if (linked) {
-        showToast('Remove this rule from client sub-categories before deleting it', true);
+        showToast('Remove this rule from projects and sub-categories before deleting it', true);
         return;
     }
     delete S.regex_rules[pattern];
     renderRegex();
-    document.querySelectorAll('.subcat-regex-select').forEach(updateSubcatRegexOptions);
+    document.querySelectorAll('.subcat-regex-select, .project-regex-select').forEach(updateSubcatRegexOptions);
 }
 
 function testRegexInput(input) {
@@ -1874,7 +1999,10 @@ async function saveAll() {
     }
 }
 
-function openResetModal() { openModal('resetModal'); }
+function openResetModal() {
+    if (nameEditInProgress()) return;
+    openModal('resetModal');
+}
 
 async function exportConfig() {
     try {
@@ -1915,6 +2043,7 @@ function exportSettings() {
 }
 
 function handleImportFile(input) {
+    if (nameEditInProgress()) { input.value = ''; return; }
     const file = input.files[0];
     if (!file) return;
     const reader = new FileReader();
@@ -2167,6 +2296,7 @@ document.addEventListener('click', function(e) {
 });
 
 async function switchProfile(name) {
+    if (nameEditInProgress()) return;
     const r = await fetch('/api/profiles/switch', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name})

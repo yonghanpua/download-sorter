@@ -103,6 +103,7 @@ CLIENTS: dict[str, list[str]] = {
 }
 
 CLIENT_PROJECTS: dict[str, dict[str, list[str]]] = {}
+CLIENT_PROJECT_REGEX: dict[str, dict[str, list[str]]] = {}
 CLIENT_FOLDER_ORDER: list[str] = []
 CLIENT_FOLDER_DEPTH = 1
 CLIENT_NESTED_FOLDER_ORDER: dict[str, list[str]] = {}
@@ -246,6 +247,7 @@ _DEFAULTS = {
     "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
     "clients": copy.deepcopy(CLIENTS),
     "client_projects": copy.deepcopy(CLIENT_PROJECTS),
+    "client_project_regex": copy.deepcopy(CLIENT_PROJECT_REGEX),
     "client_folder_order": list(CLIENT_FOLDER_ORDER),
     "client_folder_depth": CLIENT_FOLDER_DEPTH,
     "client_nested_folder_order": copy.deepcopy(CLIENT_NESTED_FOLDER_ORDER),
@@ -334,6 +336,7 @@ def export_json_config(path: Path = None) -> Path:
         "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
         "clients": copy.deepcopy(CLIENTS),
         "client_projects": copy.deepcopy(CLIENT_PROJECTS),
+        "client_project_regex": copy.deepcopy(CLIENT_PROJECT_REGEX),
         "client_folder_order": list(CLIENT_FOLDER_ORDER),
         "client_folder_depth": CLIENT_FOLDER_DEPTH,
         "client_nested_folder_order": copy.deepcopy(CLIENT_NESTED_FOLDER_ORDER),
@@ -356,7 +359,7 @@ def export_json_config(path: Path = None) -> Path:
 def _apply_overrides(overrides: dict):
     """Apply a dict of setting overrides to the module globals."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
-    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
+    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
     global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
@@ -376,6 +379,8 @@ def _apply_overrides(overrides: dict):
         CLIENTS = overrides["clients"]
     if "client_projects" in overrides:
         CLIENT_PROJECTS = overrides["client_projects"]
+    if "client_project_regex" in overrides:
+        CLIENT_PROJECT_REGEX = copy.deepcopy(overrides["client_project_regex"])
     if "client_folder_order" in overrides:
         CLIENT_FOLDER_ORDER = list(overrides["client_folder_order"])
     if "client_folder_depth" in overrides:
@@ -454,6 +459,17 @@ def validate_overrides(overrides: dict) -> None:
             for name, keywords in client_projects.items():
                 require_string(name, "project name")
                 require_string_list(keywords, f"client_projects['{client}']['{name}']")
+    if "client_project_regex" in overrides:
+        project_regex = overrides["client_project_regex"]
+        if not isinstance(project_regex, dict):
+            raise ValueError("client_project_regex must be an object")
+        for client, projects in project_regex.items():
+            require_string(client, "client name")
+            if not isinstance(projects, dict):
+                raise ValueError(f"client_project_regex['{client}'] must be an object")
+            for name, patterns in projects.items():
+                require_string(name, "project name")
+                require_string_list(patterns, f"client_project_regex['{client}']['{name}']")
     if "client_folder_order" in overrides:
         order = overrides["client_folder_order"]
         require_string_list(order, "client_folder_order")
@@ -531,6 +547,18 @@ def validate_regex_references(subcategories: dict, regex_rules: dict) -> None:
                 raise ValueError(f"client_subcategories['{name}'] references missing regex rule '{pattern}'")
 
 
+def validate_project_regex_references(project_regex: dict, clients: dict, projects: dict, regex_rules: dict) -> None:
+    for client, entries in project_regex.items():
+        if client not in clients:
+            raise ValueError(f"client_project_regex references unknown client '{client}'")
+        for project, patterns in entries.items():
+            if project not in projects.get(client, {}):
+                raise ValueError(f"client_project_regex references unknown project '{client}/{project}'")
+            for pattern in patterns:
+                if pattern not in regex_rules:
+                    raise ValueError(f"client_project_regex['{client}']['{project}'] references missing regex rule '{pattern}'")
+
+
 def client_folder_name(name: str) -> str:
     return re.sub(r"^\d+\.\s+", "", name)
 
@@ -584,6 +612,12 @@ def validate_layered_regex_references(overrides: dict) -> None:
         "regex_rules", json_settings.get("regex_rules", _DEFAULTS["regex_rules"])
     )
     validate_regex_references(subcategories, regex_rules)
+    project_regex = overrides.get(
+        "client_project_regex", json_settings.get("client_project_regex", _DEFAULTS["client_project_regex"])
+    )
+    clients = overrides.get("clients", json_settings.get("clients", _DEFAULTS["clients"]))
+    projects = overrides.get("client_projects", json_settings.get("client_projects", _DEFAULTS["client_projects"]))
+    validate_project_regex_references(project_regex, clients, projects, regex_rules)
     order = overrides.get(
         "client_folder_order", json_settings.get("client_folder_order", _DEFAULTS["client_folder_order"])
     )
@@ -601,7 +635,7 @@ def validate_layered_regex_references(overrides: dict) -> None:
 def load_overrides():
     """Reset to code defaults, then apply config.json, then DB overrides."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
-    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
+    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_PROJECT_REGEX, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS, CLIENT_FOLDER_ORDER
     global CLIENT_FOLDER_DEPTH, CLIENT_NESTED_FOLDER_ORDER
 
@@ -612,6 +646,7 @@ def load_overrides():
     CATEGORIES = {k: set(v) for k, v in _DEFAULTS["categories"].items()}
     CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
     CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
+    CLIENT_PROJECT_REGEX = copy.deepcopy(_DEFAULTS["client_project_regex"])
     CLIENT_FOLDER_ORDER = list(_DEFAULTS["client_folder_order"])
     CLIENT_FOLDER_DEPTH = _DEFAULTS["client_folder_depth"]
     CLIENT_NESTED_FOLDER_ORDER = copy.deepcopy(_DEFAULTS["client_nested_folder_order"])
@@ -645,4 +680,5 @@ def load_overrides():
     validate_nested_client_folder_order(
         CLIENT_SUBCATEGORIES, CLIENT_NESTED_FOLDER_ORDER, CLIENT_FOLDER_DEPTH, bool(CLIENT_FOLDER_ORDER)
     )
+    validate_project_regex_references(CLIENT_PROJECT_REGEX, CLIENTS, CLIENT_PROJECTS, REGEX_RULES)
     _rebuild_maps()

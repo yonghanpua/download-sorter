@@ -13,7 +13,7 @@ import config
 import db
 from main import DailyLogHandler
 from sorter import (sweep, undo, undo_selected, find_duplicates,
-                     is_temp_file, is_ignored, get_client, get_regex_category,
+                     is_temp_file, is_ignored, get_regex_category, resolve_client_project,
                      get_category, match_client_subcategory, client_subcategory_destination)
 
 LOG_DIR = Path(__file__).parent / "logs"
@@ -336,6 +336,7 @@ def api_get_settings():
         "categories": {k: sorted(v) for k, v in config.CATEGORIES.items()},
         "clients": config.CLIENTS,
         "client_projects": config.CLIENT_PROJECTS,
+        "client_project_regex": config.CLIENT_PROJECT_REGEX,
         "client_project_priority": {
             client: list(projects) for client, projects in config.CLIENT_PROJECTS.items()
         },
@@ -382,6 +383,12 @@ def api_save_settings():
             data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
             data.get("regex_rules", config.REGEX_RULES),
         )
+        config.validate_project_regex_references(
+            data.get("client_project_regex", config.CLIENT_PROJECT_REGEX),
+            data.get("clients", config.CLIENTS),
+            data.get("client_projects", config.CLIENT_PROJECTS),
+            data.get("regex_rules", config.REGEX_RULES),
+        )
         config.validate_client_folder_order(
             data.get("client_subcategories", config.CLIENT_SUBCATEGORIES),
             data.get("client_folder_order", config.CLIENT_FOLDER_ORDER),
@@ -394,7 +401,7 @@ def api_save_settings():
         )
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -453,7 +460,7 @@ def api_switch_profile():
     current_settings = db.get_all_settings()
     current_settings.pop("active_profile", None)
     db.save_profile(active, current_settings)
-    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -509,7 +516,7 @@ def api_reset_settings():
     key = data.get("key")
     if key is not None and not isinstance(key, str):
         return jsonify({"ok": False, "error": "key must be a string"}), 400
-    setting_keys = ("categories", "clients", "client_projects", "client_folder_order",
+    setting_keys = ("categories", "clients", "client_projects", "client_project_regex", "client_folder_order",
                     "client_folder_depth", "client_nested_folder_order",
                     "client_subcategories", "ignore_list", "regex_rules",
                     "downloads_folder", "debounce_seconds",
@@ -573,17 +580,13 @@ def api_test_sort():
         return jsonify(result)
     steps.append({"step": 3, "name": "Ignore List", "matched": False})
 
-    client = get_client(path)
+    client, project, project_reason, error = resolve_client_project(path)
+    if error:
+        steps.append({"step": 4, "name": "Client Match", "matched": False, "detail": error})
+        result["outcome"] = "skip"
+        result["reason"] = error
+        return jsonify(result)
     if client:
-        project = None
-        project_reason = ""
-        name_lower = path.stem.lower()
-        proj_map = config.CLIENT_PROJECT_MAP.get(client, {})
-        for kw, proj in proj_map.items():
-            if kw in name_lower:
-                project = proj
-                project_reason = f"keyword '{kw}'"
-                break
         subcat, match_type, match_value = match_client_subcategory(path)
         subcat_reason = f"{match_type} '{match_value}'" if subcat else ""
         linked_cat = None

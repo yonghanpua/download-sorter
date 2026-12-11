@@ -12,7 +12,7 @@ from sorter import dry_run, sort_file
 def client(tmp_path, monkeypatch):
     for name in (
         "DOWNLOADS_FOLDER", "DEBOUNCE_SECONDS", "NOTIFICATIONS_ENABLED", "SWEEP_CRON",
-        "WATCHED_FOLDERS", "CATEGORIES", "CLIENTS", "CLIENT_PROJECTS",
+        "WATCHED_FOLDERS", "CATEGORIES", "CLIENTS", "CLIENT_PROJECTS", "CLIENT_PROJECT_REGEX",
         "CLIENT_SUBCATEGORIES", "IGNORE_LIST", "REGEX_RULES", "EXTENSION_MAP",
         "CLIENT_KEYWORD_MAP", "CLIENT_EXTENSION_MAP", "CLIENT_PROJECT_MAP", "CLIENT_FOLDER_ORDER",
         "CLIENT_FOLDER_DEPTH", "CLIENT_NESTED_FOLDER_ORDER",
@@ -105,6 +105,81 @@ def test_linked_regex_routes_client_and_survives_reload_and_export(client, tmp_p
     assert sort_file(source, tmp_path) == tmp_path / "CCC - COKE" / "01. Commercial" / "Proposals" / filename
     assert dry_run(filename, {"regex_rules": False})["dest"] == "CCC - COKE/01. Commercial/Invoices"
     assert dry_run("P26CCC17_invoice.xlsx")["dest"] == "CCC - COKE/01. Commercial/Invoices"
+
+
+def test_project_regex_routes_without_client_keyword_and_persists(client, tmp_path):
+    pattern = r"(?i)^CreateInterimViews\.sql$"
+    links = {"Client": {"Project": [pattern]}}
+    response = client.post("/api/settings", json={
+        "clients": {"Client": ["CCC"]},
+        "client_projects": {"Client": {"Project": ["P123"]}},
+        "client_project_regex": links,
+        "client_subcategories": {"Development/SQL/Views": {"keywords": ["views"]}},
+        "regex_rules": {pattern: "Other"},
+    })
+    assert response.status_code == 200
+    config.load_overrides()
+    assert client.get("/api/settings").get_json()["client_project_regex"] == links
+    exported = tmp_path / "export.json"
+    config.export_json_config(exported)
+    assert json.loads(exported.read_text(encoding="utf-8"))["client_project_regex"] == links
+    filename = "CreateInterimViews.sql"
+    expected = "Client/Project/Development/SQL/Views"
+    assert dry_run(filename)["dest"] == expected
+    preview = client.post("/api/test-sort", json={"filename": filename}).get_json()
+    assert preview["destination"] == "Client\\Project\\Development/SQL/Views"
+    assert "regex" in str(preview["steps"]).lower()
+    source = tmp_path / filename
+    source.write_text("test")
+    assert sort_file(source, tmp_path) == tmp_path / expected / filename
+    assert dry_run("CCC_P123_views.sql")["dest"] == expected
+    assert dry_run(filename, {"regex_rules": False})["rule"] != "Client Match"
+    assert dry_run(filename, {"client_match": False})["dest"] == "Other"
+    assert client.post("/api/profiles/create", json={"name": "Copy"}).status_code == 200
+    assert client.post("/api/settings", json={"client_project_regex": {}}).status_code == 200
+    assert client.post("/api/profiles/switch", json={"name": "Copy"}).status_code == 200
+    assert client.get("/api/settings").get_json()["client_project_regex"] == links
+
+
+def test_project_regex_ambiguous_and_conflicting_matches_are_skipped(client, tmp_path, caplog):
+    pattern = r"(?i)^shared.*\.sql$"
+    settings = {
+        "clients": {"One": ["ONE"], "Two": ["TWO"]},
+        "client_projects": {"One": {"Alpha": ["ALPHA"], "Beta": ["BETA"]}, "Two": {"Gamma": []}},
+        "client_project_regex": {"One": {"Alpha": [pattern]}, "Two": {"Gamma": [pattern]}},
+        "regex_rules": {pattern: "Other"},
+    }
+    assert client.post("/api/settings", json=settings).status_code == 200
+    source = tmp_path / "shared.sql"
+    source.write_text("test")
+    assert "Ambiguous" in dry_run(source.name)["reason"]
+    assert client.post("/api/test-sort", json={"filename": source.name}).get_json()["outcome"] == "skip"
+    assert sort_file(source, tmp_path) is None
+    assert source.exists()
+    assert "Ambiguous" in caplog.text
+
+    assert client.post("/api/settings", json={"client_project_regex": {"One": {"Alpha": [pattern]}}}).status_code == 200
+    assert "conflicts" in dry_run("shared_TWO.sql")["reason"]
+    assert "conflicts" in dry_run("shared_ONE_BETA.sql")["reason"]
+    assert dry_run("shared_ONE_ALPHA.sql")["dest"].startswith("One/Alpha/")
+    assert client.post("/api/settings", json={
+        "regex_rules": {pattern: "Other", "shared": "Other"},
+        "client_project_regex": {"One": {"Alpha": [pattern, "shared"]}},
+    }).status_code == 200
+    assert dry_run("shared.sql")["dest"].startswith("One/Alpha/")
+
+
+def test_project_regex_references_validated_for_save_reset_and_profile(client):
+    pattern = "abc"
+    assert client.post("/api/settings", json={
+        "clients": {"Client": ["C"]}, "client_projects": {"Client": {"Project": []}},
+        "regex_rules": {pattern: "Other"}, "client_project_regex": {"Client": {"Project": [pattern]}},
+    }).status_code == 200
+    assert client.post("/api/settings", json={"regex_rules": {}}).status_code == 400
+    assert client.post("/api/settings", json={"client_projects": {}}).status_code == 400
+    assert client.post("/api/settings/reset", json={"key": "regex_rules"}).status_code == 400
+    db.save_profile("Bad", {"client_project_regex": {"Missing": {"Project": [pattern]}}})
+    assert client.post("/api/profiles/switch", json={"name": "Bad"}).status_code == 400
 
 
 def test_client_keyword_has_priority_over_linked_regex(client):
