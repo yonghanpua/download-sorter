@@ -487,6 +487,12 @@ def api_reset_settings():
     return jsonify({"ok": True})
 
 
+@app.route("/api/export-config", methods=["POST"])
+def api_export_config():
+    path = config.export_json_config()
+    return jsonify({"ok": True, "path": str(path)})
+
+
 @app.route("/api/test-sort", methods=["POST"])
 def api_test_sort():
     filename = (request.json or {}).get("filename", "").strip()

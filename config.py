@@ -1,5 +1,8 @@
 import copy
+import json
 from pathlib import Path
+
+CONFIG_JSON = Path(__file__).parent / "config.json"
 
 DOWNLOADS_FOLDER = Path.home() / "Downloads"
 
@@ -243,37 +246,48 @@ _DEFAULTS = {
 }
 
 
-def load_overrides():
-    """Reset to code defaults, then apply any DB overrides."""
+def _load_json_config() -> dict:
+    """Load config.json if it exists, return empty dict otherwise."""
+    if CONFIG_JSON.is_file():
+        try:
+            return json.loads(CONFIG_JSON.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {}
+
+
+def export_json_config(path: Path = None) -> Path:
+    """Export current settings to config.json (or a custom path)."""
+    target = path or CONFIG_JSON
+    data = {
+        "downloads_folder": str(DOWNLOADS_FOLDER),
+        "debounce_seconds": DEBOUNCE_SECONDS,
+        "notifications_enabled": NOTIFICATIONS_ENABLED,
+        "sweep_cron": SWEEP_CRON,
+        "watched_folders": copy.deepcopy(WATCHED_FOLDERS),
+        "categories": {k: sorted(v) for k, v in CATEGORIES.items()},
+        "clients": copy.deepcopy(CLIENTS),
+        "client_projects": copy.deepcopy(CLIENT_PROJECTS),
+        "client_subcategories": {
+            k: {
+                "keywords": list(v["keywords"]),
+                "extensions": sorted(v.get("extensions", set())),
+                "categories": list(v.get("categories", [])),
+            }
+            for k, v in CLIENT_SUBCATEGORIES.items()
+        },
+        "ignore_list": list(IGNORE_LIST),
+        "regex_rules": dict(REGEX_RULES),
+    }
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    return target
+
+
+def _apply_overrides(overrides: dict):
+    """Apply a dict of setting overrides to the module globals."""
     global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
     global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
     global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS
-
-    DOWNLOADS_FOLDER = Path(_DEFAULTS["downloads_folder"])
-    DEBOUNCE_SECONDS = _DEFAULTS["debounce_seconds"]
-    NOTIFICATIONS_ENABLED = _DEFAULTS["notifications_enabled"]
-    SWEEP_CRON = _DEFAULTS["sweep_cron"]
-    CATEGORIES = {k: set(v) for k, v in _DEFAULTS["categories"].items()}
-    CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
-    CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
-    CLIENT_SUBCATEGORIES = {
-        k: {
-            "keywords": list(v["keywords"]),
-            "extensions": set(v.get("extensions", [])),
-            "categories": list(v.get("categories", [])),
-        }
-        for k, v in _DEFAULTS["client_subcategories"].items()
-    }
-    IGNORE_LIST = list(_DEFAULTS["ignore_list"])
-    REGEX_RULES = dict(_DEFAULTS["regex_rules"])
-    WATCHED_FOLDERS = copy.deepcopy(_DEFAULTS["watched_folders"])
-
-    try:
-        import db
-        overrides = db.get_all_settings()
-    except Exception:
-        _rebuild_maps()
-        return
 
     if "downloads_folder" in overrides:
         DOWNLOADS_FOLDER = Path(overrides["downloads_folder"])
@@ -304,5 +318,39 @@ def load_overrides():
         REGEX_RULES = overrides["regex_rules"]
     if "watched_folders" in overrides:
         WATCHED_FOLDERS = overrides["watched_folders"]
+
+
+def load_overrides():
+    """Reset to code defaults, then apply config.json, then DB overrides."""
+    global DOWNLOADS_FOLDER, DEBOUNCE_SECONDS, NOTIFICATIONS_ENABLED, SWEEP_CRON
+    global CATEGORIES, CLIENTS, CLIENT_PROJECTS, CLIENT_SUBCATEGORIES
+    global IGNORE_LIST, REGEX_RULES, WATCHED_FOLDERS
+
+    DOWNLOADS_FOLDER = Path(_DEFAULTS["downloads_folder"])
+    DEBOUNCE_SECONDS = _DEFAULTS["debounce_seconds"]
+    NOTIFICATIONS_ENABLED = _DEFAULTS["notifications_enabled"]
+    SWEEP_CRON = _DEFAULTS["sweep_cron"]
+    CATEGORIES = {k: set(v) for k, v in _DEFAULTS["categories"].items()}
+    CLIENTS = copy.deepcopy(_DEFAULTS["clients"])
+    CLIENT_PROJECTS = copy.deepcopy(_DEFAULTS["client_projects"])
+    CLIENT_SUBCATEGORIES = {
+        k: {
+            "keywords": list(v["keywords"]),
+            "extensions": set(v.get("extensions", [])),
+            "categories": list(v.get("categories", [])),
+        }
+        for k, v in _DEFAULTS["client_subcategories"].items()
+    }
+    IGNORE_LIST = list(_DEFAULTS["ignore_list"])
+    REGEX_RULES = dict(_DEFAULTS["regex_rules"])
+    WATCHED_FOLDERS = copy.deepcopy(_DEFAULTS["watched_folders"])
+
+    _apply_overrides(_load_json_config())
+
+    try:
+        import db
+        _apply_overrides(db.get_all_settings())
+    except Exception:
+        pass
 
     _rebuild_maps()

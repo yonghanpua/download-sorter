@@ -167,9 +167,38 @@ This imports move and sweep events from `logs/` into the database (runs once —
 .venv\Scripts\python main.py sweep --dry-run
 .venv\Scripts\python main.py sweep --dry-run --folder "D:\MyFolder"
 
+# Export current settings to config.json (for sharing across PCs)
+.venv\Scripts\python main.py export
+
 # Change log directory
 .venv\Scripts\python main.py watch --log-dir "C:\Logs\fileSorter"
 ```
+
+## Multi-PC Deployment
+
+Export your settings to `config.json` so every clone starts with the same configuration:
+
+```bash
+# On your configured PC — export current settings
+.venv\Scripts\python main.py export
+
+# Commit and push
+git add config.json
+git commit -m "Add shared config"
+git push
+```
+
+On the new PC:
+
+```bash
+git clone <your-repo-url>
+cd fileSorter
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python main.py tray
+```
+
+The settings load in this order: **hardcoded defaults → config.json → DB overrides**. This means `config.json` sets your shared baseline, and each PC can still customize further via the dashboard settings page. You can also export from the dashboard via the **Export config.json** button on the settings page.
 
 ## Background Setup (Windows)
 

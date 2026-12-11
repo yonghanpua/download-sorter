@@ -56,8 +56,8 @@ def main():
     parser = argparse.ArgumentParser(description="Sort files in your Downloads folder")
     parser.add_argument(
         "mode",
-        choices=["watch", "sweep", "undo", "migrate", "tray"],
-        help="'watch' for real-time, 'sweep' for batch sort, 'undo' to reverse, 'migrate' to import logs into DB, 'tray' for system tray",
+        choices=["watch", "sweep", "undo", "migrate", "tray", "export"],
+        help="'watch' for real-time, 'sweep' for batch sort, 'undo' to reverse, 'migrate' to import logs into DB, 'tray' for system tray, 'export' to save config.json",
     )
     parser.add_argument(
         "--folder",
@@ -138,6 +138,9 @@ def main():
 
             count = sweep(args.folder, output)
             log.info("Sweep complete: %d file(s) sorted", count)
+    elif args.mode == "export":
+        path = config.export_json_config()
+        log.info("Config exported to %s", path)
     elif args.mode == "tray":
         from tray import run as tray_run
 

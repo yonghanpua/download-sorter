@@ -22,6 +22,7 @@ python -m venv .venv
 .venv\Scripts\python main.py undo --count 5     # undo last 5 moves
 .venv\Scripts\python main.py undo --count 0     # undo all moves
 .venv\Scripts\python main.py migrate            # import existing logs into SQLite
+.venv\Scripts\python main.py export             # save current settings to config.json
 .venv\Scripts\python main.py watch --log-dir logs
 .venv\Scripts\python main.py tray               # system tray with watcher + dashboard
 
@@ -38,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 
 ## Architecture
 
-- **config.py** — category-to-extensions mapping (`CATEGORIES` dict) with nested subcategories via `/` in names (e.g. `Documents/PDFs`), reverse lookup (`EXTENSION_MAP`), client keywords (`CLIENTS`), optional per-client project folders with keyword matching (`CLIENT_PROJECTS`), client sub-category rules with nested paths and keyword+extension matching (`CLIENT_SUBCATEGORIES`), ignore list (`IGNORE_LIST`), optional regex rules (`REGEX_RULES`), watched folders list (`WATCHED_FOLDERS`) with per-folder rule toggles, cron sweep schedule (`SWEEP_CRON`), temp-file extensions, debounce delay, and default folder path. Code defaults are snapshotted in `_DEFAULTS`. `load_overrides()` resets to defaults then applies DB overrides from the `settings` table. Other modules use `import config` (not `from config import`) so runtime overrides are visible.
+- **config.py** — category-to-extensions mapping (`CATEGORIES` dict) with nested subcategories via `/` in names (e.g. `Documents/PDFs`), reverse lookup (`EXTENSION_MAP`), client keywords (`CLIENTS`), optional per-client project folders with keyword matching (`CLIENT_PROJECTS`), client sub-category rules with nested paths and keyword+extension matching (`CLIENT_SUBCATEGORIES`), ignore list (`IGNORE_LIST`), optional regex rules (`REGEX_RULES`), watched folders list (`WATCHED_FOLDERS`) with per-folder rule toggles, cron sweep schedule (`SWEEP_CRON`), temp-file extensions, debounce delay, and default folder path. Code defaults are snapshotted in `_DEFAULTS`. `load_overrides()` resets to defaults, then applies `config.json` (if present), then DB overrides from the `settings` table. `export_json_config()` saves current settings to `config.json` for sharing across PCs. Other modules use `import config` (not `from config import`) so runtime overrides are visible.
 - **db.py** — SQLite database layer (`fileSorter.db`). Stores move history (`moves` table with undone flag), sweep events (`sweeps` table), and config overrides (`settings` table). Settings CRUD: `get_setting()`, `save_setting()`, `delete_setting()`, `get_all_settings()`. Uses WAL mode for concurrent access.
 - **sorter.py** — core logic: `sort_file()` accepts optional `rules` dict to control which sorting steps run (ignore list, client match, regex rules, extension categories). `sweep()` iterates the folder. `undo()` and `undo_selected()` reverse moves via the SQLite database. Skips temp/dot files and handles locked-file errors.
 - **test_sorter.py** — pytest suite covering all sorting functions including undo and selective undo. Uses `tmp_path` fixtures and an autouse `_temp_db` fixture that redirects `db.DB_PATH` to a temp file.

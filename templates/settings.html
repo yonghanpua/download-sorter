@@ -645,6 +645,7 @@
     <div class="action-bar-right">
         <span class="unsaved-badge" id="unsavedBadge">&#9679; Unsaved changes</span>
         <button class="btn btn-primary" id="btnSave" onclick="saveAll()" disabled>Save Settings</button>
+        <button class="btn" onclick="exportConfig()" style="background:var(--card);color:var(--text);border:1px solid var(--border)">Export config.json</button>
         <button class="btn btn-danger-outline" onclick="openResetModal()">Reset to Defaults</button>
     </div>
 </div>
@@ -1309,6 +1310,15 @@ async function saveAll() {
 }
 
 function openResetModal() { openModal('resetModal'); }
+
+async function exportConfig() {
+    try {
+        const r = await fetch('/api/export-config', {method:'POST'});
+        const d = await r.json();
+        if (d.ok) showToast('Exported to ' + d.path);
+        else showToast('Export failed: ' + (d.error || 'unknown'), 'error');
+    } catch(e) { showToast('Export failed: ' + e.message, 'error'); }
+}
 
 async function confirmReset() {
     closeModal('resetModal');
