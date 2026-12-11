@@ -72,18 +72,17 @@ def get_client_subcategory(path: Path) -> str | None:
     return config.CLIENT_EXTENSION_MAP.get(path.suffix.lower())
 
 
-def resolve_duplicate(dest: Path) -> Path:
+def resolve_duplicate(dest: Path, max_attempts: int = 1000) -> Path:
     if not dest.exists():
         return dest
     stem = dest.stem
     suffix = dest.suffix
     parent = dest.parent
-    counter = 1
-    while True:
+    for counter in range(1, max_attempts + 1):
         candidate = parent / f"{stem} ({counter}){suffix}"
         if not candidate.exists():
             return candidate
-        counter += 1
+    raise OSError(f"Could not find a unique name for {dest.name} after {max_attempts} attempts")
 
 
 _DUP_RE = re.compile(r"^(.+?) \((\d+)\)(\.[^.]+)?$")

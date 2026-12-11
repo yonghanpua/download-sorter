@@ -59,6 +59,9 @@ python -m venv .venv
 
 ```bash
 .venv\Scripts\python main.py sweep
+
+# Preview what would be sorted without moving anything
+.venv\Scripts\python main.py sweep --dry-run
 ```
 
 ### System tray (recommended)
@@ -159,6 +162,10 @@ This imports move and sweep events from `logs/` into the database (runs once —
 # Sort files from Downloads into a separate destination
 .venv\Scripts\python main.py sweep --output "D:\Sorted"
 .venv\Scripts\python main.py watch --output "D:\Sorted"
+
+# Preview what would be sorted (no files moved)
+.venv\Scripts\python main.py sweep --dry-run
+.venv\Scripts\python main.py sweep --dry-run --folder "D:\MyFolder"
 
 # Change log directory
 .venv\Scripts\python main.py watch --log-dir "C:\Logs\fileSorter"
@@ -425,6 +432,9 @@ fileSorter/
 ├── tray.py          # System tray icon with watcher, dashboard, and controls
 ├── notify.py        # Windows toast notifications
 ├── dashboard.py     # Flask web dashboard with Chart.js + settings
+├── templates/       # Jinja2 HTML templates for the dashboard
+│   ├── dashboard.html
+│   └── settings.html
 ├── test_sorter.py   # pytest test suite (100 tests)
 ├── setup.ps1        # Windows Task Scheduler registration
 └── requirements.txt # Dependencies: watchdog, pytest, flask, winotify, pystray, Pillow

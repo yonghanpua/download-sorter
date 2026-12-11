@@ -83,6 +83,11 @@ def main():
         default=1,
         help="Number of moves to undo (default: 1, use 0 for all)",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview what sweep would do without moving any files",
+    )
     args = parser.parse_args()
 
     db.init_db()
@@ -114,11 +119,25 @@ def main():
         if not args.folder.is_dir():
             log.error("Folder does not exist: %s", args.folder)
             sys.exit(1)
-        from sorter import sweep
-
         output = args.output or args.folder
-        count = sweep(args.folder, output)
-        log.info("Sweep complete: %d file(s) sorted", count)
+        if args.dry_run:
+            from sorter import dry_run
+
+            count = 0
+            for item in args.folder.iterdir():
+                if item.is_file():
+                    result = dry_run(item.name)
+                    if result and not result.get("skipped"):
+                        log.info("  %s -> %s (%s)", item.name, result["dest"], result["rule"])
+                        count += 1
+                    elif result and result.get("skipped"):
+                        log.info("  %s -- %s", item.name, result["reason"])
+            log.info("Dry run complete: %d file(s) would be sorted", count)
+        else:
+            from sorter import sweep
+
+            count = sweep(args.folder, output)
+            log.info("Sweep complete: %d file(s) sorted", count)
     elif args.mode == "tray":
         from tray import run as tray_run
 

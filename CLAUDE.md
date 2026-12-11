@@ -16,6 +16,7 @@ python -m venv .venv
 # Run
 .venv\Scripts\python main.py watch              # real-time watcher
 .venv\Scripts\python main.py sweep              # one-time batch sort
+.venv\Scripts\python main.py sweep --dry-run    # preview without moving
 .venv\Scripts\python main.py sweep --folder X   # sort a custom folder
 .venv\Scripts\python main.py undo               # undo last move
 .venv\Scripts\python main.py undo --count 5     # undo last 5 moves
